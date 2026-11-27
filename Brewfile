@@ -38,6 +38,7 @@ brew "periphery"
 brew "swiftformat"
 brew "swiftlint"
 brew "xcode-build-server"
+brew "xcodes"
 
 brew "ffmpeg"
 brew "poppler"
