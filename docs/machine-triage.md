@@ -1,7 +1,8 @@
 # Machine triage — "this Mac feels slow"
 
-Nothing in this file is configured by this repo. It's the checklist from diagnosing
-this machine (10-core, 64 GB), recorded because re-deriving it cost a session.
+The checklist from diagnosing the MacBook (10-core, 64 GB), recorded because re-deriving it
+cost a session. Two pieces are this repo's own: the `resource-log` sampler and the Cato
+restart daemon. The rest is observation.
 
 ## Read memory pressure before hunting a runaway process
 
@@ -74,16 +75,34 @@ macOS keeps no load or memory history, but it does leave crash and jetsam report
   shows `node::OOMErrorHandler` and whose parent is `launchd` is orphaned vitest workers
   hitting the heap ceiling. The timestamps date the episode.
 
-For everything else there is `resource-log` (this repo's `bin/`). The
-`com.nielsmadan.resource-log` LaunchAgent samples load, free/compressor/swap, process
-families and orphaned node once a minute into `~/Library/Logs/resource-log/`, keeping 30 days.
-`resource-log report --since 24h` (or `90m`, `7d`) prints a timeline and the heaviest families.
+For everything else there is `resource-log`, below.
+
+## resource-log: this repo's history
+
+`bin/resource-log`, run by the `com.nielsmadan.resource-log` LaunchAgent, samples load,
+free/compressor/swap, process families and orphaned node once a minute into
+`~/Library/Logs/resource-log/`, keeping 30 days. `resource-log report --since 24h` (or `90m`,
+`7d`) prints a timeline and the heaviest families.
+
 Per-process memory is RSS from `ps`, because `top` costs ~2.7 s per sample on this machine.
 RSS double-counts pages shared between processes, which inflates multi-process browsers
-(Brave read 13 GB by RSS against 7 GB by `top`). CPU is the change in each process's cumulative
-CPU time since the previous sample (state in `cpu-state.json`). Samples before 2026-10-07 used
-`ps`'s `%cpu`, which missed the exec loop below. A process that starts and exits between two
-samples is still invisible.
+(Brave read 13 GB by RSS against 7 GB by `top`).
+
+CPU is the change in each process's cumulative CPU time since the previous sample (state in
+`cpu-state.json`). When that sample is more than 10 minutes old it falls back to `ps`'s `%cpu`,
+which misses the exec loop below. That covers the first sample after sleep and
+`resource-log sample --print` while the LaunchAgent is stopped; samples before 2026-10-07
+always used it. A process that starts and exits between two samples is invisible either way.
+
+`report` leaves out part of each sample: the top processes by memory and CPU with their
+command lines (`procs`: pid, ppid, MB, %cpu, args), `kern.memorystatus_vm_pressure_level`
+(`pressure`: 1 normal, 2 warn, 4 critical) and booted simulators, counted as `launchd_sim`
+processes (`sims`). Read those from the JSONL; `-f` also reads today's uncompressed file:
+
+```sh
+gzcat -f ~/Library/Logs/resource-log/2026-11-2*.jsonl* \
+  | jq -c 'select(.mem_mb.free < 1024) | {t, pressure, sims, procs: .procs[:3]}'
+```
 
 ## A process can pin a core while `ps` shows 0%
 
