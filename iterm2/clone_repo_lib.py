@@ -1,12 +1,19 @@
-"""Pure helpers for CloneRepoToTab.py — unit-testable outside iTerm2.
+"""Checkout selection and setup for CloneRepoToTab.py."""
 
-No iterm2 import: this module must stay importable in a plain Python
-environment so its functions can be exercised by test_clone_repo_lib.py.
-"""
-
+import base64
+import fcntl
+import hashlib
+import json
 import os
 import re
+import shlex
+import shutil
+import stat
 import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 
 _TRAILING_DIGITS = re.compile(r"(\d+)$")
@@ -43,7 +50,9 @@ def _sibling_slot(basename: str) -> int:
     return n if n >= 1 else 1
 
 
-def select_sibling_slot(current_repo_root: str, candidate_repo_roots: list):
+def select_sibling_slot(
+    current_repo_root: str, candidate_repo_roots: list, *, reserved_repo_roots=()
+):
     """Pick the target checkout, filling the lowest gap in the open family.
 
     Considers `current_repo_root` plus every sibling in `candidate_repo_roots`
@@ -51,6 +60,7 @@ def select_sibling_slot(current_repo_root: str, candidate_repo_roots: list):
     number; a bare name is slot 1), then targets the smallest slot >= 1 that
     is unoccupied. With no gap this is just highest-slot + 1 (the old
     behaviour); with a hole — e.g. `foo1, foo3, foo4` — it fills it (`foo2`).
+    Reserved roots occupy slots during planning. Placement anchors come from open panes.
 
     Returns `(name, anchor_repo_root, side)` where `name` is the target folder
     name (`base` + slot number), `anchor_repo_root` is the open sibling to
@@ -73,7 +83,11 @@ def select_sibling_slot(current_repo_root: str, candidate_repo_roots: list):
         seen.add(key)
         members.append((_sibling_slot(os.path.basename(key)), rr))
 
-    occupied = {slot for slot, _ in members}
+    occupied = {slot for slot, _ in members} | {
+        _sibling_slot(os.path.basename(root.rstrip("/")))
+        for root in reserved_repo_roots
+        if is_sibling(current_repo_root, root)
+    }
     target = 1
     while target in occupied:
         target += 1
@@ -127,11 +141,56 @@ def compute_destination(repo_root: str, name: str) -> str:
     return os.path.join(os.path.dirname(repo_root.rstrip("/")), name)
 
 
+def checkout_root_at(directory: str) -> "str | None":
+    root = resolve_repo_root(directory)
+    return root if root and os.path.samefile(directory, root) else None
+
+
+def is_empty_directory(directory: str) -> bool:
+    if os.path.islink(directory) or not os.path.isdir(directory):
+        return False
+    with os.scandir(directory) as entries:
+        return next(entries, None) is None
+
+
 def existing_checkout_update_command() -> str:
     return (
         "git fetch --no-write-fetch-head && git rebase --fork-point '@{upstream}'"
         f" && {lefthook_install_clause(only_if_missing=True)}"
     )
+
+
+def checkout_setup_command(
+    python: str,
+    helper: str,
+    source_root: str,
+    destination: str,
+    existing_root: "str | None",
+    origin: "str | None",
+) -> str:
+    fingerprint = hashlib.sha256(origin.encode()).hexdigest() if origin else None
+    arguments = json.dumps([source_root, destination, existing_root, fingerprint]).encode()
+    encoded = base64.urlsafe_b64encode(arguments).decode("ascii")
+    if any(
+        ord(character) < 32 or 127 <= ord(character) <= 159
+        for character in destination
+    ):
+        escapes = "".join(f"\\{byte:03o}" for byte in os.fsencode(destination))
+        shell_directory = f"$'{escapes}'"
+    else:
+        shell_directory = shlex.quote(destination)
+    return f"cd -- {shell_directory} && {shlex.join([python, '-B', helper, encoded])}"
+
+
+def origin_label(origin: str) -> str:
+    if "://" not in origin:
+        return origin
+    try:
+        parsed = urlsplit(origin)
+    except ValueError:
+        return "the configured origin"
+    host = parsed.netloc.rsplit("@", 1)[-1]
+    return urlunsplit((parsed.scheme, host, parsed.path, "", ""))
 
 
 _ENV_SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__"}
@@ -180,7 +239,7 @@ def find_env_files(repo_root: str) -> list:
                     if entry.is_dir(follow_symlinks=False):
                         if entry.name not in _ENV_SKIP_DIRS:
                             children.append(prefix + entry.name)
-                    elif entry.name == ".env":
+                    elif entry.name == ".env" and entry.is_file(follow_symlinks=False):
                         out.append(prefix + ".env")
         # One check-ignore per depth, not per directory: git's startup cost
         # dominates, and a wide repo has far more directories than levels.
@@ -209,3 +268,76 @@ def lefthook_install_clause(*, only_if_missing: bool = False) -> str:
     if only_if_missing:
         install = "lefthook check-install >/dev/null 2>&1 || lefthook install"
     return f"if {test}; then {install}; fi"
+
+
+def _copy_env_files(source_root: str, destination: str):
+    destination_root = Path(destination)
+    for path in find_env_files(source_root):
+        relative = Path(path)
+        target = destination_root / relative
+        if any(
+            (destination_root / part).is_symlink()
+            for part in (relative, *relative.parents)
+        ):
+            print(f"Skipped linked .env destination {str(target)!r}.", file=sys.stderr)
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        source = os.open(
+            Path(source_root) / relative, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        )
+        with os.fdopen(source, "rb") as source_file:
+            mode = os.fstat(source_file.fileno()).st_mode
+            if not stat.S_ISREG(mode):
+                raise ValueError(f"Expected a regular .env file at {source_root}/{relative}")
+            with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as copy:
+                try:
+                    shutil.copyfileobj(source_file, copy)
+                    copy.flush()
+                    os.replace(copy.name, target)
+                finally:
+                    Path(copy.name).unlink(missing_ok=True)
+
+
+def _run_checkout_setup(source_root, destination, existing_root, origin_fingerprint):
+    flags = os.O_RDONLY | os.O_DIRECTORY
+    if existing_root is None:
+        flags |= os.O_NOFOLLOW
+    directory = os.open(destination, flags)
+    try:
+        try:
+            fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError(f"Setup is already running in {destination}.")
+        os.fchdir(directory)
+        if not os.path.samefile(destination, "."):
+            raise ValueError(f"Directory changed at {destination}.")
+        if existing_root is not None:
+            if checkout_root_at(".") != existing_root:
+                raise ValueError(f"Git checkout changed at {destination}.")
+            subprocess.run(
+                ["/bin/sh", "-c", existing_checkout_update_command()],
+                check=True,
+            )
+            return
+
+        origin = resolve_origin_url(source_root)
+        if (
+            origin is None
+            or hashlib.sha256(origin.encode()).hexdigest() != origin_fingerprint
+        ):
+            raise ValueError(f"The origin for {source_root} changed after confirmation.")
+        subprocess.run(["git", "clone", "--", origin, "."], check=True)
+        subprocess.run(["mise", "trust", "."], check=True)
+        _copy_env_files(source_root, ".")
+        subprocess.run(["/bin/sh", "-c", lefthook_install_clause()], check=True)
+    finally:
+        os.close(directory)
+
+
+if __name__ == "__main__":
+    try:
+        _run_checkout_setup(*json.loads(base64.urlsafe_b64decode(sys.argv[1])))
+    except subprocess.CalledProcessError as exc:
+        sys.exit(exc.returncode)
+    except (OSError, ValueError) as exc:
+        sys.exit(str(exc))
