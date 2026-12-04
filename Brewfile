@@ -55,7 +55,6 @@ brew "redis"
 
 unless studio
   cask "audacity"
-  cask "codexbar"
   cask "finicky"
   cask "gcloud-cli"
   cask "hammerspoon"
