@@ -39,6 +39,7 @@ railway = "latest"
 
 [settings]
 idiomatic_version_file_enable_tools = ["node"]
+upgrade.prune_after = "30d"
 
 [env]
 AGENT_DEVICE_IOS_TEAM_ID = "VED8HFWY84"
