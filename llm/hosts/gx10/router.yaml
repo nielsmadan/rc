@@ -1,0 +1,35 @@
+# LiteLLM config for llm-router. qwen3.8-flash-next stays on this machine; qwen3.8-flash overflows to OpenRouter.
+model_list:
+  - model_name: qwen3.8-flash-next
+    litellm_params:
+      model: openai/qwen3.8-flash-next
+      api_base: http://llm-proxy:8080/v1
+      api_key: os.environ/VLLM_API_KEY
+    model_info:
+      supported_endpoints: [/v1/chat/completions, /v1/messages]
+
+  - model_name: qwen3.8-flash
+    litellm_params:
+      model: openai/qwen3.8-flash-next
+      api_base: http://llm-proxy:8080/v1
+      api_key: os.environ/VLLM_API_KEY
+      max_parallel_requests: 3
+    model_info:
+      supported_endpoints: [/v1/chat/completions, /v1/messages]
+
+  - model_name: qwen3.8-flash-hosted
+    litellm_params:
+      model: openrouter/qwen/qwen3.8-flash
+      api_key: os.environ/OPENROUTER_API_KEY
+
+router_settings:
+  num_retries: 0
+  fallbacks:
+    - qwen3.8-flash: [qwen3.8-flash-hosted]
+
+litellm_settings:
+  turn_off_message_logging: true
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  disable_spend_logs: true

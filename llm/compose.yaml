@@ -18,7 +18,10 @@ services:
       - "127.0.0.1:8000:8080"
     volumes:
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
-    networks: [llm]
+    networks:
+      llm: {}
+      front:
+        aliases: [llm-proxy]
     logging:
       driver: json-file
       options: {max-size: 10m, max-file: "3"}
@@ -27,3 +30,7 @@ networks:
   llm:
     driver_opts:
       com.docker.network.bridge.name: br-llm
+  # created by llm-install and shared with the router project, so neither project's `down` removes it
+  front:
+    external: true
+    name: llm-front

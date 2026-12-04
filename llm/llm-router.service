@@ -1,0 +1,20 @@
+[Unit]
+Description=LLM router: LiteLLM behind an nginx allowlist on its own Tailscale node (compose project llm-router)
+Requires=docker.service
+After=docker.service llm-egress.service llm.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/llm/llm.env
+EnvironmentFile=/etc/llm/router.env
+WorkingDirectory=/srv/llm/router
+ExecStart=/usr/bin/docker compose up --abort-on-container-exit --no-color --pull never
+ExecStop=/usr/bin/docker compose down --timeout 30
+Restart=on-failure
+RestartSec=30
+TimeoutStartSec=120
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target

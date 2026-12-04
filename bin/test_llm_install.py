@@ -58,8 +58,13 @@ while [ $# -gt 0 ]; do
 done
 eval exec /usr/bin/install $args
 """,
+    # The llm-front network exists once `network create` ran.
     "docker": """#!/bin/sh
 echo "docker $*" >> "$STUB_LOG"
+case "$1 $2" in
+  "network inspect") [ -e "$STUB_STATE/network" ] ;;
+  "network create") touch "$STUB_STATE/network" ;;
+esac
 """,
     "nft": """#!/bin/sh
 echo "nft $*" >> "$STUB_LOG"
@@ -156,6 +161,80 @@ class LlmInstallTests(unittest.TestCase):
         self.assertLess(calls.index("systemctl enable --now llm-egress.service"),
                         calls.index("systemctl enable --now llm.service"))
 
+    def test_first_run_creates_the_shared_network_before_starting_llm(self):
+        _, calls = self.run_script(*FIRST_RUN)
+        create = "docker network create --internal -o com.docker.network.bridge.name=br-llm-front llm-front"
+        self.assertLess(calls.index(create), calls.index("systemctl enable --now llm.service"))
+
+    def test_missing_network_is_recreated_and_restarts_llm(self):
+        self.run_script(*FIRST_RUN)
+        (self.state / "network").unlink()
+        _, calls = self.run_script()
+        self.assertLess(
+            calls.index("docker network create --internal -o com.docker.network.bridge.name=br-llm-front llm-front"),
+            calls.index("systemctl restart llm.service"),
+        )
+
+    def fill_router_env(self, authkey="tskey-auth-test"):
+        env_file = self.etc / "router.env"
+        text = env_file.read_text().replace("OPENROUTER_API_KEY=\n", "OPENROUTER_API_KEY=sk-or-test\n")
+        env_file.write_text(text.replace("TS_AUTHKEY=\n", f"TS_AUTHKEY={authkey}\n"))
+
+    def test_first_run_installs_the_router_and_waits_for_its_keys(self):
+        result, calls = self.run_script(*FIRST_RUN)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for src, dest in [
+            ("llm-router.service", self.units / "llm-router.service"),
+            ("router/compose.yaml", self.srv / "router/compose.yaml"),
+            ("router/nginx.conf", self.srv / "router/nginx.conf"),
+            ("hosts/gx10/router.yaml", self.srv / "router/config.yaml"),
+        ]:
+            self.assertEqual(dest.read_bytes(), (RC_LLM / src).read_bytes(), src)
+        self.assertEqual((self.srv / "router/tailscale").stat().st_mode & 0o777, 0o700)
+        self.assertIn("the router waits for OPENROUTER_API_KEY and TS_AUTHKEY", result.stderr)
+        self.assertEqual([c for c in calls if "llm-router" in c and c.startswith("systemctl enable")], [])
+
+    def test_router_env_is_private_with_a_master_key_and_empty_slots(self):
+        self.run_script(*FIRST_RUN)
+        env_file = self.etc / "router.env"
+        self.assertEqual(env_file.stat().st_mode & 0o777, 0o600)
+        lines = env_file.read_text().splitlines()
+        self.assertRegex(lines[0], r"^LITELLM_MASTER_KEY=sk-[0-9a-f]{64}$")
+        self.assertEqual(lines[1:], ["OPENROUTER_API_KEY=", "TS_AUTHKEY="])
+
+    def test_router_starts_once_its_keys_are_filled_in(self):
+        self.run_script(*FIRST_RUN)
+        self.fill_router_env()
+        result, calls = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("docker compose pull --quiet", calls)
+        self.assertIn("systemctl enable --now llm-router.service", calls)
+        self.assertEqual([c for c in calls if c.startswith("systemctl restart llm.service")], [])
+
+    def test_router_starts_without_an_auth_key_once_the_node_has_logged_in(self):
+        self.run_script(*FIRST_RUN)
+        self.fill_router_env(authkey="")
+        (self.srv / "router/tailscale/tailscaled.state").write_text("{}")
+        _, calls = self.run_script()
+        self.assertIn("systemctl enable --now llm-router.service", calls)
+
+    def test_changed_router_config_restarts_only_the_router(self):
+        self.run_script(*FIRST_RUN)
+        self.fill_router_env()
+        self.run_script()
+        (self.srv / "router/config.yaml").write_text("old\n")
+        _, calls = self.run_script()
+        self.assertIn("systemctl restart llm-router.service", calls)
+        self.assertNotIn("systemctl restart llm.service", calls)
+        self.assertNotIn("docker compose pull --quiet", calls)
+
+    def test_existing_router_env_keeps_its_keys(self):
+        self.run_script(*FIRST_RUN)
+        self.fill_router_env()
+        before = (self.etc / "router.env").read_text()
+        self.run_script()
+        self.assertEqual((self.etc / "router.env").read_text(), before)
+
     def test_first_run_stops_taking_dns_servers_from_router_advertisements(self):
         _, calls = self.run_script(*FIRST_RUN)
         self.assertIn("nmcli connection modify internetz ipv6.ignore-auto-dns yes", calls)
@@ -172,6 +251,8 @@ class LlmInstallTests(unittest.TestCase):
 
     def test_second_run_has_nothing_to_do(self):
         self.run_script(*FIRST_RUN)
+        self.fill_router_env()
+        self.run_script()
         result, calls = self.run_script()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "llm-install: nothing to do\n")

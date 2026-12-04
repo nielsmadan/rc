@@ -10,6 +10,9 @@ UNIT_DIR="${LLM_UNIT_DIR:-/etc/systemd/system}"
 OLD_EGRESS_NFT="${LLM_OLD_EGRESS_NFT:-/etc/gx10-egress.nft}"
 SERVICE_USER=vllm
 ENV_FILE="$ETC/llm.env"
+ROUTER_ENV="$ETC/router.env"
+ROUTER_SRV="$SRV/router"
+FRONT_NET=llm-front
 LOCAL_NFT="$ETC/egress-local.nft"
 HOST_FILE="$ETC/host"
 
@@ -21,6 +24,8 @@ UNITS_CHANGED=0
 EGRESS_CHANGED=0
 RESTART=0
 PULL=0
+ROUTER_RESTART=0
+ROUTER_PULL=0
 
 usage() {
   cat <<'EOF'
@@ -47,6 +52,12 @@ ipv6.ignore-auto-dns on the connected LAN connections when NetworkManager runs,
 retires the old gx10-egress unit, and (re)starts llm-egress.service and
 llm.service as needed. Prerequisites: Docker with the NVIDIA runtime,
 nftables, and Tailscale logged in.
+
+When the host has llm/hosts/NAME/router.yaml it also sets up llm-router.service:
+LiteLLM behind an nginx allowlist on its own Tailscale node, in /srv/llm/router.
+The first run writes /etc/llm/router.env with a new LITELLM_MASTER_KEY and empty
+OPENROUTER_API_KEY and TS_AUTHKEY; the router starts on the first run after
+both are filled in (TS_AUTHKEY only until the node has logged in).
 EOF
 }
 
@@ -105,6 +116,20 @@ compose() {
   ( set -a; . "$ENV_FILE"; set +a; cd "$SRV" && docker compose "$@" )
 }
 
+router_compose() {
+  ( set -a; . "$ENV_FILE"; . "$ROUTER_ENV"; set +a; cd "$ROUTER_SRV" && docker compose "$@" )
+}
+
+env_value() {
+  sed -n "s/^$1=//p" "$2" 2>/dev/null
+}
+
+# True when router.env holds the OpenRouter key and the node can log in or already has.
+router_ready() {
+  [ -n "$(env_value OPENROUTER_API_KEY "$ROUTER_ENV")" ] || return 1
+  [ -n "$(env_value TS_AUTHKEY "$ROUTER_ENV")" ] || [ -f "$ROUTER_SRV/tailscale/tailscaled.state" ]
+}
+
 [ "$(id -u)" = 0 ] || [ -n "${LLM_INSTALL_ROOTLESS:-}" ] || die "run as root"
 
 HOSTS="$(cd "$SRC/hosts" && echo *)"
@@ -118,6 +143,7 @@ elif [ -z "$HOST" ]; then
 elif [ ! -f "$SRC/hosts/$HOST/engine.yaml" ]; then
   die "$HOST_FILE names $HOST, but llm/hosts/$HOST/engine.yaml does not exist"
 fi
+ROUTER_SRC="$SRC/hosts/${NEW_HOST:-$HOST}/router.yaml"
 
 PROFILE="$(cat "$PROFILE_FILE" 2>/dev/null || true)"
 if [ -n "$NEW_PROFILE" ]; then
@@ -197,6 +223,25 @@ put "$SRC/compose.yaml" "$SRV/compose.yaml" 0644 && { RESTART=1; PULL=1; }
 put "$SRC/hosts/${NEW_HOST:-$HOST}/engine.yaml" "$SRV/engine.yaml" 0644 && { RESTART=1; PULL=1; }
 put "$SRC/nginx.conf" "$SRV/nginx.conf" 0644 && RESTART=1
 
+if [ -f "$ROUTER_SRC" ]; then
+  if [ ! -d "$ROUTER_SRV" ] && pending "install -d -m 0755 $ROUTER_SRV"; then
+    install -d -m 0755 "$ROUTER_SRV" || die "could not create $ROUTER_SRV"
+  fi
+  if [ ! -d "$ROUTER_SRV/tailscale" ] && pending "install -d -m 0700 $ROUTER_SRV/tailscale"; then
+    install -d -m 0700 "$ROUTER_SRV/tailscale" || die "could not create $ROUTER_SRV/tailscale"
+  fi
+  if [ ! -f "$ROUTER_ENV" ] &&
+    pending "write $ROUTER_ENV with a new LITELLM_MASTER_KEY and empty OPENROUTER_API_KEY and TS_AUTHKEY"; then
+    ( umask 077
+      printf 'LITELLM_MASTER_KEY=sk-%s\nOPENROUTER_API_KEY=\nTS_AUTHKEY=\n' "$(openssl rand -hex 32)" > "$ROUTER_ENV"
+    ) || die "could not write $ROUTER_ENV"
+  fi
+  put "$SRC/llm-router.service" "$UNIT_DIR/llm-router.service" 0644 && { UNITS_CHANGED=1; ROUTER_RESTART=1; }
+  put "$SRC/router/compose.yaml" "$ROUTER_SRV/compose.yaml" 0644 && { ROUTER_RESTART=1; ROUTER_PULL=1; }
+  put "$SRC/router/nginx.conf" "$ROUTER_SRV/nginx.conf" 0644 && ROUTER_RESTART=1
+  put "$ROUTER_SRC" "$ROUTER_SRV/config.yaml" 0644 && ROUTER_RESTART=1
+fi
+
 if [ "$UNITS_CHANGED" = 1 ] && pending "systemctl daemon-reload"; then
   systemctl daemon-reload || die "daemon-reload failed"
 fi
@@ -233,6 +278,14 @@ if [ "$dns_changed" = 1 ] && pending "systemctl restart systemd-resolved"; then
   systemctl restart systemd-resolved || die "systemd-resolved did not restart"
 fi
 
+if ! docker network inspect "$FRONT_NET" >/dev/null 2>&1; then
+  RESTART=1
+  if pending "docker network create --internal $FRONT_NET"; then
+    docker network create --internal -o com.docker.network.bridge.name=br-llm-front "$FRONT_NET" >/dev/null ||
+      die "could not create the $FRONT_NET network"
+  fi
+fi
+
 if [ "$CHECK" = 0 ]; then
   compose config --quiet || die "$SRV/compose.yaml with engine.yaml is invalid"
 fi
@@ -246,6 +299,25 @@ if ! unit_running llm.service; then
   fi
 elif [ "$RESTART" = 1 ] && pending "systemctl restart llm.service"; then
   systemctl restart llm.service || die "llm.service did not restart; see journalctl -u llm"
+fi
+
+if [ -f "$ROUTER_SRC" ] && router_ready; then
+  if [ "$CHECK" = 0 ]; then
+    router_compose config --quiet || die "$ROUTER_SRV/compose.yaml with $ROUTER_ENV is invalid"
+  fi
+  unit_running llm-router.service || ROUTER_PULL=1
+  if [ "$ROUTER_PULL" = 1 ] && pending "docker compose pull (router)"; then
+    router_compose pull --quiet || die "docker compose pull failed for the router"
+  fi
+  if ! unit_running llm-router.service; then
+    if pending "systemctl enable --now llm-router.service"; then
+      systemctl enable --now llm-router.service || die "llm-router.service did not start; see journalctl -u llm-router"
+    fi
+  elif [ "$ROUTER_RESTART" = 1 ] && pending "systemctl restart llm-router.service"; then
+    systemctl restart llm-router.service || die "llm-router.service did not restart; see journalctl -u llm-router"
+  fi
+elif [ -f "$ROUTER_SRC" ]; then
+  echo "llm-install: the router waits for OPENROUTER_API_KEY and TS_AUTHKEY in $ROUTER_ENV (sudoedit it, then re-run)" >&2
 fi
 
 if [ "$PENDING" = 0 ]; then
