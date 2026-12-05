@@ -18,5 +18,6 @@ Global npm CLIs are managed through mise's `npm:` backend (`npm:wrangler`, `npm:
 
 **React Native Android debug builds** compile native code for `arm64-v8a` only, through `gradle/init.d/rn-debug-arch.gradle` (linked into `~/.gradle/init.d`). React Native builds each native library inside `node_modules/<pkg>/android`, so a project whose `gradle.properties` lists all four ABIs fills `build` and `.cxx` there with four copies of every C++ library (reanimated alone reached 3 GB). A build whose requested task names contain `release` keeps the project's ABI list, since release bundles are made on this machine, and an explicit `-PreactNativeArchitectures` always wins. `~/.gradle/gradle.properties` stays out of the repo because it holds upload-signing secrets.
 
+## Shell prompt
 
 `.zshrc` puts `~/.zsh/pure` on `fpath` and runs `prompt pure`. If the directory is missing, `prompt pure` fails silently and zsh falls back to its default `%m%#` prompt — `install.sh` clones `sindresorhus/pure` into `~/.zsh/pure` to prevent that. On the Studio, pure comes from Homebrew instead (the Brewfile's `if studio` block, into `site-functions`, which is on `fpath` first) and `install.sh` skips the clone.

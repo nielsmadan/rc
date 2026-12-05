@@ -31,8 +31,9 @@ The keybindings are written up in [VIM_KEYBINDINGS.md](VIM_KEYBINDINGS.md) and
 [iTerm2](docs/iterm2.md), [SSH and tmux](docs/ssh-tmux.md),
 [Finicky](docs/finicky.md), [Colima](docs/colima.md) and its
 [hardening](docs/colima-hardening.md), [tool versions](docs/tooling.md),
-[environment variables](docs/env-vars.md), and
-[slow-Mac triage](docs/machine-triage.md).
+[environment variables](docs/env-vars.md), [secrets](docs/secrets.md),
+[LLM host](docs/llm.md), and [slow-Mac triage](docs/machine-triage.md);
+[docs/overview.md](docs/overview.md) indexes them.
 
 ## Installing
 

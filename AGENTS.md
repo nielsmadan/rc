@@ -1,6 +1,7 @@
 # AGENTS.md
 
 This file provides guidance to coding agents when working with code in this repository.
+[docs/overview.md](docs/overview.md) says which doc in `docs/` to read for each area.
 
 ## Repository purpose
 
@@ -142,10 +143,6 @@ Weights land in `~/.cache/huggingface/hub/` (**not** managed by mise — mise in
 - YouTube only exposes formats above 360p to a client with a **JS runtime**, hence `--js-runtimes node` — passed only when both `node` and that (newer) yt-dlp flag exist, so an older yt-dlp doesn't hard-fail on an unknown option.
 - `yt-dlp` is **not pinned in `mise/config.toml`** — it's a pip install inside the mise python, so a python version bump loses it. `ffmpeg`/`ffprobe` and ImageMagick come from brew, per the mise-vs-brew rule.
 
-## Shell prompt
-
-`.zshrc` puts `~/.zsh/pure` on `fpath` and runs `prompt pure`. If the directory is missing, `prompt pure` fails silently and zsh falls back to its default `%m%#` prompt — `install.sh` clones `sindresorhus/pure` into `~/.zsh/pure` to prevent that. On the Studio, pure comes from Homebrew instead (the Brewfile's `if studio` block, into `site-functions`, which is on `fpath` first) and `install.sh` skips the clone.
-
 ## Zsh: no framework
 
 `.zshrc` has no oh-my-zsh or plugin manager — don't add one. The pieces that replace it:
@@ -172,31 +169,9 @@ It is **not** a barrier against the agent itself. A tool started this way inheri
 
 One exception is imposed from outside: **Claude Code strips `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`** from the environment it hands to tool subprocesses (its own behaviour, nothing to do with this setup). So a nested `claude` spawned from inside a session inherits no credential; launch it through `sops-exec claude …` — with `AGENT_REQUIRE_SECRETS=1`, so a re-injection failure exits 78 loudly instead of starting a keyless agent — rather than trying to read the token.
 
-Architecture:
-- **`.sops.yaml`** (repo root) — SOPS creation rules. Lists allowed age recipients (public keys, one per Mac). Plaintext, committed.
-- **`secrets/secrets.yaml`** (repo) — encrypted YAML. Variable names are visible (diff-friendly); values are AES-256-GCM ciphertext, decryptable only by listed recipients. Committed.
-- **`secrets/secrets-mini.yaml`** (repo) — encrypted YAML scoped to the Mac mini only (its recipient list in `.sops.yaml` is deliberately limited to the mini's age key). Holds secrets that should not exist on any other machine. When adding a new Mac to `.sops.yaml`, **do not** add it as a recipient of `secrets-mini.yaml` — leave that file's recipient list alone.
-- **`SOPS_AGE_KEY_FILE`** / **`SOPS_SECRETS`** — set in `~/ac/.airc.d/04-sops.zsh`, which `.zshrc` picks up when it sources `~/.airc`. macOS' default location for SOPS is `~/Library/Application Support/sops/age/keys.txt` (path with spaces); we use the cleaner XDG location.
-- **CLI wrappers** invoke each tool through `sops-exec` (`~/ac/bin/sops-exec`, linked into `~/.local/bin`), which wraps `sops exec-env` so keys land only in that subprocess. `~/ac` owns the agent wrappers (`claude`, `codex`, `opencode`, `pi`). It is a script, not a shell function, so launchers that never read `.zshrc` can reach it.
-- **HTTP-based MCP servers** (e.g. Jina, Todoist) in `~/.claude.json` use `${ENV_VAR}` headers; Claude Code interpolates those at startup. Since our `claude` wrapper goes through `sops exec-env`, Claude Code receives the env var. The parent shell does not.
-- **stdio MCP servers** with env-var deps can use `command: "sops"` `args: ["exec-env", "<repo>/secrets/secrets.yaml", "--", "<server>"]` directly, so even Claude Code's own process never sees their keys.
+When adding a new Mac to `.sops.yaml`, **do not** add it as a recipient of `secrets/secrets-mini.yaml` (mini-only by design).
 
-Fresh-machine bootstrap:
-1. Clone the repo and run `install.sh` — generates an age identity at `~/.config/sops/age/keys.txt` if missing and prints the public key.
-2. On a Mac that already decrypts: append the new public key to `.sops.yaml`, then `sops updatekeys ~/rc/secrets/secrets.yaml`. Commit + push.
-3. On the new Mac: `git pull`. Verify with `sops -d --extract '["JINA_API_KEY"]' ~/rc/secrets/secrets.yaml`.
-
-Adding a new secret:
-1. `sops edit ~/rc/secrets/secrets.yaml` — opens `$EDITOR` (mvim) on plaintext.
-2. Add a line: `OPENAI_API_KEY: sk-xxx`. Save & exit; SOPS re-encrypts in place.
-3. `git add secrets/secrets.yaml && git commit && git push` so other Macs can pull.
-4. If the new env var is referenced by a CLI tool that doesn't auto-receive env from the wrappers, add a wrapper function in `.zshrc`.
-
-Rotation: `sops edit ~/rc/secrets/secrets.yaml`, change the value, save. Commit + push. No restart needed; SOPS reads the file each call. The entry's old ciphertext disappears from the file (history lives in `git log`).
-
-Migration status: keys still in `~/.airc` work via the legacy plain-env path. Once a key is in `secrets.yaml` and verified via `sops -d --extract`, remove the corresponding `export` line from `~/.airc` so it's not duplicated in shell env.
-
-Note on `.kdbx`: the file at `~/syncthing/keepass/dev-secrets.kdbx` is left in place for personal-life secrets browsed via KeePassXC (different security/UX posture from dev secrets).
+Architecture (`.sops.yaml`, the two encrypted files, `sops-exec`, MCP server wiring), fresh-machine bootstrap, adding and rotating a secret, and the `~/.airc` migration are in [docs/secrets.md](docs/secrets.md).
 
 ## Environment variables
 

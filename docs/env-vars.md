@@ -210,5 +210,5 @@ shims are both live), `mise env` (the computed env for the current directory), `
 ## Related
 
 - `docs/machine-triage.md` — "this Mac is slow" triage.
-- `AGENTS.md` § Secrets management — the SOPS store and how keys are injected.
+- `docs/secrets.md` — the SOPS store and how keys are injected; `AGENTS.md` § Secrets management for what may go in it.
 - `AGENTS.md` § Zsh: no framework — why `.zshrc` has no plugin manager.

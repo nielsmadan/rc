@@ -25,8 +25,10 @@ happily reports `Running` against a VM that no longer exists.
   `docker version --format '{{.Server.Version}}'`. The client half of `docker version` answers
   without the VM and will not tell you anything.
 
-Recover with `colima stop --force && colima start`. Reach for `--force` only when already
-wedged; it is not a routine stop.
+Recover with `LIMA_HOME=~/.colima/_lima limactl stop --force colima`, then `colima start`.
+`colima stop --force` hangs when the VM process has died under a live hostagent; see the gotchas
+in [Colima hardening](colima-hardening.md#gotchas). Force-stop only when already wedged; it is
+not a routine stop.
 
 ## Checking filesystem isolation
 
