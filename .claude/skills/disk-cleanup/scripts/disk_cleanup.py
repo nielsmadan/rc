@@ -12,6 +12,7 @@ import os
 import plistlib
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from collections import Counter
@@ -26,7 +27,7 @@ GRADLE_HOME = HOME / ".gradle"
 YARN_V1_CACHE = HOME / "Library/Caches/Yarn"
 NPM_CACHE = HOME / ".npm/_cacache"
 CATEGORIES = ("simulators", "runtimes", "derived-data", "device-support", "rust-targets", "archive-artifacts",
-              "idle-checkouts", "package-caches")
+              "idle-checkouts", "stale-builds", "package-caches")
 REVIEW_MIN_BYTES = 5 * 1024**3
 IDLE_CHECKOUT_MIN_BYTES = 1024**3
 CACHE_MIN_BYTES = 1024**3
@@ -169,12 +170,12 @@ def classify_device_support(entries):
     ]
 
 
-def classify_rust_targets(entries, now, stale_days):
+def classify_rust_targets(entries, now, build_days):
     def decide(e):
         idle = (now - e["mtime"]).days
         if not e["has_manifest"]:
             return "DELETE", "no Cargo.toml beside it any more"
-        if idle >= stale_days and e["size"] >= 1024**3:
+        if idle >= build_days and e["size"] >= 1024**3:
             return "REVIEW", f"not built for {idle} days"
         return None
 
@@ -225,19 +226,45 @@ def classify_archive_artifacts(entries):
     ]
 
 
-def classify_idle_checkouts(entries, now, stale_days):
-    def describe(e):
-        counts = Counter(path.name for path, _ in e["artifacts"])
-        return ", ".join(f"{name} x{n}" if n > 1 else name for name, n in counts.most_common())
+def describe_names(paths):
+    counts = Counter(path.name for path in paths)
+    return ", ".join(f"{name} x{n}" if n > 1 else name for name, n in counts.most_common())
 
+
+def in_use_note(checkout, procs):
+    root = str(checkout)
+    users = Counter(cmd for cmd, cwd in procs if cwd == root or cwd.startswith(root + "/"))
+    return "; in use by " + ", ".join(f"{c} x{n}" if n > 1 else c for c, n in users.most_common()) if users else ""
+
+
+def classify_idle_checkouts(entries, now, stale_days, procs=()):
     def idle(e):
         return (now - e["last_activity"]).days
 
     return [
-        Item("idle-checkouts", "REVIEW", str(e["path"]), e["size"], f"idle {idle(e)} days: {describe(e)}", "paths",
-             tuple(str(path) for path, _ in e["artifacts"]))
+        Item("idle-checkouts", "REVIEW", str(e["path"]), e["size"],
+             f"idle {idle(e)} days: {describe_names(p for p, _ in e['artifacts'])}{in_use_note(e['path'], procs)}",
+             "paths", tuple(str(path) for path, _ in e["artifacts"]))
         for e in entries
         if idle(e) >= stale_days and e["size"] >= IDLE_CHECKOUT_MIN_BYTES
+    ]
+
+
+def classify_stale_builds(entries, now, build_days, procs=()):
+    def stale(e):
+        return [d for d in e["dirs"] if (now - d["touched"]).days >= build_days]
+
+    def item(e, dirs):
+        newest = min((now - d["touched"]).days for d in dirs)
+        return Item("stale-builds", "REVIEW", f"builds:{e['path']}", sum(d["size"] for d in dirs),
+                    f"untouched {newest}+ days: {describe_names(d['path'] for d in dirs)}"
+                    f"{in_use_note(e['path'], procs)}",
+                    "paths", tuple(str(d["path"]) for d in dirs))
+
+    return [
+        item(e, dirs)
+        for e in entries
+        if (dirs := stale(e)) and sum(d["size"] for d in dirs) >= IDLE_CHECKOUT_MIN_BYTES
     ]
 
 
@@ -440,6 +467,64 @@ def collect_idle_checkouts(workspace, now, stale_days):
     ]
 
 
+def last_touched(path, depth=3, limit=20000):
+    newest, frontier, seen = path.lstat().st_mtime, [path], 0
+    for _ in range(depth):
+        below = []
+        for d in frontier:
+            try:
+                with os.scandir(d) as entries:
+                    for e in entries:
+                        newest = max(newest, e.stat(follow_symlinks=False).st_mtime)
+                        below += [e.path] if e.is_dir(follow_symlinks=False) else []
+                        seen += 1
+            except OSError:
+                continue
+        if seen >= limit:
+            break
+        frontier = below
+    return dt.datetime.fromtimestamp(newest, dt.timezone.utc)
+
+
+def ignored_cache_dir(checkout):
+    cache = checkout / ".cache"
+    if not cache.is_dir() or cache.is_symlink():
+        return []
+    check = subprocess.run(["git", "-C", str(checkout), "check-ignore", "-q", ".cache"], capture_output=True)
+    return [(cache, "git-ignored tool scratch")] if check.returncode == 0 else []
+
+
+def collect_stale_builds(workspace, now, stale_days, build_days):
+    queue = find_checkouts(workspace)
+    found = []
+    while queue:
+        checkout = queue.pop()
+        artifacts, nested = find_checkout_artifacts(checkout)
+        queue += nested
+        idle_checkout = (now - last_git_activity(checkout)).days >= stale_days
+        builds = [] if idle_checkout else [(p, r) for p, r in artifacts if r.endswith("build output")]
+        candidates = untracked(checkout, builds + ignored_cache_dir(checkout))
+        found += [(checkout, path, touched) for path, _ in candidates
+                  if (now - (touched := last_touched(path))).days >= build_days]
+    sizes = sizes_of(path for _, path, _ in found)
+    checkouts = sorted({c for c, _, _ in found})
+    return [
+        {"path": c, "dirs": [{"path": p, "touched": t, "size": sizes.get(str(p), 0)} for cc, p, t in found if cc == c]}
+        for c in checkouts
+    ]
+
+
+def processes_by_cwd():
+    out = subprocess.run(["lsof", "-d", "cwd", "-Fcn"], capture_output=True, text=True).stdout
+    procs, cmd = [], None
+    for line in out.splitlines():
+        if line.startswith("c"):
+            cmd = line[1:]
+        elif line.startswith("n") and cmd:
+            procs.append((cmd, line[1:]))
+    return procs
+
+
 def gradle_versions_in_use(workspace, max_depth=7):
     skip = {".git", "node_modules", "Pods", "build", "target", ".build", ".venv", "venv", "dist", ".gradle", ".cxx"}
     found = set()
@@ -488,8 +573,9 @@ def collect_package_caches(workspace):
     }
 
 
-def scan(categories, workspace, now, stale_days):
+def scan(categories, workspace, now, stale_days, build_days):
     items = []
+    procs = processes_by_cwd() if {"idle-checkouts", "stale-builds"} & categories else []
     if {"simulators", "runtimes"} & categories:
         devices, runtimes = collect_simulators(workspace, now, stale_days)
         items += devices if "simulators" in categories else []
@@ -499,11 +585,14 @@ def scan(categories, workspace, now, stale_days):
     if "device-support" in categories:
         items += classify_device_support(collect_device_support())
     if "rust-targets" in categories and workspace.is_dir():
-        items += classify_rust_targets(collect_rust_targets(workspace), now, stale_days)
+        items += classify_rust_targets(collect_rust_targets(workspace), now, build_days)
     if "archive-artifacts" in categories and (workspace / "_archive").is_dir():
         items += classify_archive_artifacts(collect_archive_artifacts(workspace / "_archive"))
     if "idle-checkouts" in categories and workspace.is_dir():
-        items += classify_idle_checkouts(collect_idle_checkouts(workspace, now, stale_days), now, stale_days)
+        items += classify_idle_checkouts(collect_idle_checkouts(workspace, now, stale_days), now, stale_days, procs)
+    if "stale-builds" in categories and workspace.is_dir():
+        entries = collect_stale_builds(workspace, now, stale_days, build_days)
+        items += classify_stale_builds(entries, now, build_days, procs)
     if "package-caches" in categories:
         items += classify_package_caches(**collect_package_caches(workspace))
     return items
@@ -526,6 +615,19 @@ def report(items):
     return "\n".join(lines)
 
 
+def make_parent_writable(func, path, exc):
+    if func not in (os.unlink, os.rmdir, os.remove):
+        raise exc[1] if isinstance(exc, tuple) else exc
+    parent = os.path.dirname(path)
+    os.chmod(parent, os.stat(parent).st_mode | stat.S_IRWXU)
+    func(path)
+
+
+def remove_tree(path):
+    handler = {"onexc": make_parent_writable} if sys.version_info >= (3, 12) else {"onerror": make_parent_writable}
+    shutil.rmtree(path, **handler)
+
+
 def delete(item):
     if item.kind == "simctl-device":
         run(["xcrun", "simctl", "delete", item.target])
@@ -535,9 +637,9 @@ def delete(item):
         subprocess.run(list(item.target), capture_output=True, text=True, check=True, cwd=HOME)
     elif item.kind == "paths":
         for path in item.target:
-            shutil.rmtree(path)
+            remove_tree(path)
     else:
-        shutil.rmtree(item.target)
+        remove_tree(item.target)
 
 
 def select_items(items, apply, review_labels):
@@ -557,7 +659,10 @@ def main():
     ap.add_argument("--apply-review", action="append", default=[], metavar="LABEL",
                     help="also delete the REVIEW item with this label, as printed (repeatable)")
     ap.add_argument("--only", default=",".join(CATEGORIES), help=f"comma list from: {', '.join(CATEGORIES)}")
-    ap.add_argument("--days", type=int, default=30, help="idle days before a runtime or build is stale (default 30)")
+    ap.add_argument("--days", type=int, default=30,
+                    help="idle days before a runtime, DerivedData or checkout is stale (default 30)")
+    ap.add_argument("--build-days", type=int, default=7,
+                    help="days untouched before build output or a Rust target is stale (default 7)")
     ap.add_argument("--workspace", type=Path, default=HOME / "wrksp", help="root holding project checkouts")
     args = ap.parse_args()
 
@@ -566,7 +671,10 @@ def main():
     if unknown:
         ap.error(f"unknown category: {', '.join(sorted(unknown))}")
 
-    items = scan(categories, args.workspace.expanduser(), dt.datetime.now(dt.timezone.utc), args.days)
+    if shutil.which("taskpolicy"):
+        subprocess.run(["taskpolicy", "-b", "-p", str(os.getpid())], capture_output=True)
+    items = scan(categories, args.workspace.expanduser(), dt.datetime.now(dt.timezone.utc), args.days,
+                 args.build_days)
     print(report(items))
     chosen, unmatched = select_items(items, args.apply, set(args.apply_review))
     if unmatched:

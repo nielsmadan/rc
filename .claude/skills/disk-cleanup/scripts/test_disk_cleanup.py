@@ -58,6 +58,27 @@ class ClassifyIdleCheckoutsTest(unittest.TestCase):
         self.assertEqual(dc.classify_idle_checkouts([self.entry(10, 2 * GB), self.entry(45, GB // 2)], NOW, 30), [])
 
 
+class ClassifyStaleBuildsTest(unittest.TestCase):
+    def entry(self, *dirs):
+        return {"path": Path("/w/app1"), "dirs": [{"path": Path(p), "touched": days_ago(d), "size": s}
+                                                  for p, d, s in dirs]}
+
+    def test_untouched_build_dirs_are_one_review_item(self):
+        e = self.entry(("/w/app1/.build", 12, GB), ("/w/app1/.cache", 9, GB), ("/w/app1/ios/build", 2, 5 * GB))
+        [item] = dc.classify_stale_builds([e], NOW, 7)
+        self.assertEqual((item.action, item.label, item.size), ("REVIEW", "builds:/w/app1", 2 * GB))
+        self.assertEqual(item.target, ("/w/app1/.build", "/w/app1/.cache"))
+        self.assertEqual(item.reason, "untouched 9+ days: .build, .cache")
+
+    def test_small_stale_total_is_not_listed(self):
+        self.assertEqual(dc.classify_stale_builds([self.entry(("/w/app1/.build", 12, GB // 2))], NOW, 7), [])
+
+    def test_processes_working_in_the_checkout_are_named(self):
+        procs = [("zsh", "/w/app1"), ("zsh", "/w/app1/ios"), ("codex", "/w/app1"), ("vim", "/w/app10")]
+        [item] = dc.classify_stale_builds([self.entry(("/w/app1/.build", 12, 2 * GB))], NOW, 7, procs)
+        self.assertEqual(item.reason, "untouched 12+ days: .build; in use by zsh x2, codex")
+
+
 class ClassifyPackageCachesTest(unittest.TestCase):
     def classify(self, **kw):
         args = {"caches": [], "gradle_dirs": [], "gradle_in_use": {"9.4.1"}, "pnpm_stores": []}
@@ -124,6 +145,23 @@ class CheckoutScanTest(unittest.TestCase):
         (repo / "sub/node_modules").symlink_to(repo / "node_modules")
         self.assertEqual([p for p, _ in dc.find_checkout_artifacts(repo)[0]], [repo / "node_modules"])
 
+    def test_stale_builds_finds_build_output_and_ignored_cache(self):
+        repo = self.git_repo("proj/app1")
+        (repo / ".gitignore").write_text(".cache/\n")
+        (repo / "Package.swift").write_text("")
+        for d in (".build/debug", ".cache/go", "node_modules/x"):
+            (repo / d).mkdir(parents=True)
+            (repo / d / "f").write_text("x")
+        subprocess.run(["git", "-C", str(repo), "add", ".gitignore"], check=True)
+        later = dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=10)
+        [entry] = dc.collect_stale_builds(self.ws, later, 30, 7)
+        self.assertEqual(sorted(d["path"].name for d in entry["dirs"]), [".build", ".cache"])
+
+    def test_cache_dir_git_does_not_ignore_is_left_alone(self):
+        repo = self.git_repo("proj/app1")
+        (repo / ".cache").mkdir()
+        self.assertEqual(dc.ignored_cache_dir(repo), [])
+
     def test_nested_repo_is_its_own_checkout_with_its_own_tracked_check(self):
         outer = self.git_repo("proj/app1")
         nested = self.git_repo("proj/app1/packages/lib")
@@ -171,6 +209,15 @@ class ReportAndDeleteTest(unittest.TestCase):
             dc.delete(item("DELETE", "p", "paths", tuple(map(str, dirs))))
             dc.delete(item("DELETE", "c", "command", ("touch", str(marker))))
             self.assertEqual(([d.exists() for d in dirs], marker.exists()), ([False, False], True))
+
+    def test_delete_removes_read_only_trees(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            locked = Path(tmp) / "go/mod/toolchain"
+            locked.mkdir(parents=True)
+            (locked / "go").write_text("x")
+            locked.chmod(0o555)
+            dc.delete(item("DELETE", "g", "path", str(Path(tmp) / "go")))
+            self.assertFalse((Path(tmp) / "go").exists())
 
 
 if __name__ == "__main__":
