@@ -9,7 +9,7 @@ usage: studio-deploy <repo> [<ref>]
        studio-deploy --status [<repo|tool>...]
 
 Deploys rc or ac, or an exact release of loadout, pratfall, bellhop, callboard,
-ringleader, hooklinesinker, claude, codex, pi, droid or opencode, on the Mac
+slimemold, ringleader, hooklinesinker, claude, codex, pi, droid or opencode, on the Mac
 Studio, run as the shared user. The checkout at /opt/<repo>, or the install
 under /opt/tools/<tool>, happens as the deploy user (bin/studio-checkout,
 through sudo); then this re-renders, as you, what reads it:
