@@ -37,6 +37,7 @@ JUGGLER_SINK=http://127.0.0.1:7483/hook
 AGENT_FILES=(
   "com.nielsmadan.colima-watchdog launchd/com.nielsmadan.colima-watchdog.plist bin/colima-watchdog"
   "com.nielsmadan.resource-log launchd/com.nielsmadan.resource-log.plist"
+  "com.nielsmadan.slimemold-tick launchd/com.nielsmadan.slimemold-tick.plist"
 )
 
 head_of() { git -c safe.directory="$ROOT/$1" -C "$ROOT/$1" rev-parse --verify --quiet HEAD 2>/dev/null; }

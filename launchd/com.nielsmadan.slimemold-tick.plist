@@ -4,9 +4,7 @@
 <dict>
     <key>Label</key>
     <string>com.nielsmadan.slimemold-tick</string>
-    <!-- Enabling the clock previews slots; dispatch requires separate operator approval. -->
-    <key>Disabled</key>
-    <true/>
+    <!-- Previews slots only; bin/slimemold-clock must add the apply flag to dispatch. -->
     <key>ProgramArguments</key>
     <array>
         <string>/opt/rc/bin/slimemold-clock</string>

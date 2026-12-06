@@ -390,6 +390,15 @@ else
   fi
   load_agent com.nielsmadan.colima-watchdog "$COLIMA_WATCHDOG_PLIST"
 fi
+# Slime Mold's scheduler clock, every five minutes on the Studio; bin/slimemold-clock
+# decides whether a tick only previews or dispatches.
+if [ "$MACHINE_PROFILE" = studio ]; then
+  SLIMEMOLD_TICK_PLIST="$HOME/Library/LaunchAgents/com.nielsmadan.slimemold-tick.plist"
+  link slimemold-tick-agent launchd/com.nielsmadan.slimemold-tick.plist "$SLIMEMOLD_TICK_PLIST"
+  if ! is_skipped slimemold-tick-agent; then
+    load_agent com.nielsmadan.slimemold-tick "$SLIMEMOLD_TICK_PLIST"
+  fi
+fi
 # SaveWindowArrangement.py runs as an AutoLaunch daemon (auto-saves window
 # arrangements + registers the Cmd+S RPC). Drop the pre-daemon manual-script
 # symlink from the plain Scripts dir if a prior install left one there.

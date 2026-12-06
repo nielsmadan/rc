@@ -11,9 +11,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ClockTemplateTest(unittest.TestCase):
-    def test_disabled_plist_runs_preview_with_bounded_logs(self):
+    def test_plist_runs_preview_with_bounded_logs(self):
         plist = plistlib.loads((ROOT / "launchd/com.nielsmadan.slimemold-tick.plist").read_bytes())
-        self.assertTrue(plist["Disabled"])
+        self.assertEqual(plist["StartInterval"], 300)
         self.assertEqual(plist["ProgramArguments"], ["/opt/rc/bin/slimemold-clock"])
         with tempfile.TemporaryDirectory() as temp:
             home = Path(temp)

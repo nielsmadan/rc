@@ -106,6 +106,7 @@ when `/etc/rc-profile` exists, so you can ignore them.
 - `check-runtimes`: compare configured language runtimes with the latest stable and LTS releases (see below)
 - `resource-log`: per-minute memory and CPU sampler, run by a LaunchAgent
 - `colima-watchdog`: keeps the Colima VM up, run by a LaunchAgent
+- `slimemold-clock`: Slime Mold's scheduler tick every five minutes on the Studio, run by a LaunchAgent
 
 `tailssh <host>` is a zsh function, not a script. It runs `ssh` to one of my own
 machines through its Tailscale IP, which is hard-coded in `.zshrc`.
