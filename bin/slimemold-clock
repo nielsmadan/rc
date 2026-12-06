@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+umask 077
+dir="$HOME/Library/Logs/slimemold"
+mkdir -p "$dir"
+log="$dir/tick.log"
+if [ -f "$log" ] && [ "$(wc -c < "$log")" -ge 1048576 ]; then
+    [ ! -f "$log.2" ] || mv -f "$log.2" "$log.3"
+    [ ! -f "$log.1" ] || mv -f "$log.1" "$log.2"
+    mv -f "$log" "$log.1"
+fi
+exec /opt/bin/slimemold tick --as-clock >>"$log" 2>&1
