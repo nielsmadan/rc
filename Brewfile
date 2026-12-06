@@ -83,3 +83,9 @@ if studio
   brew "et"
   brew "mosh"
 end
+
+# The Studio's GUI apps. system-upgrade upgrades casks unattended as admin, so
+# each must install without sudo: an .app, not a .pkg.
+if studio
+  cask "iterm2"
+end

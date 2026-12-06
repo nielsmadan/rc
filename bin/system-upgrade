@@ -18,7 +18,7 @@ usage() {
   cat <<'EOF'
 usage: system-upgrade [--check]
 
-Upgrades the Mac Studio's Homebrew formulae and system-wide mise tools, as the
+Upgrades the Mac Studio's Homebrew formulae and casks and system-wide mise tools, as the
 admin account that owns them. A weekly LaunchDaemon runs it (system-install
 installs it); system-install --upgrade runs it too.
 
@@ -127,6 +127,8 @@ for formula in "${PINNED_FORMULAE[@]}"; do
   fi
 done
 step 3600 brew upgrade --formula --yes
+# Casks that update themselves are skipped without --greedy.
+step 3600 brew upgrade --cask --greedy --yes
 
 excludes=()
 for tool in "${MISE_EXCLUDED[@]}"; do excludes+=(-x "$tool"); done

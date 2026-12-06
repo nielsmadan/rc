@@ -76,6 +76,7 @@ class SystemUpgradeTests(unittest.TestCase):
             "brew update",
             "brew pin tmux",
             "brew upgrade --formula --yes",
+            "brew upgrade --cask --greedy --yes",
             "mise upgrade --global --no-prune --minimum-release-age 3d -x node -x npm:agent-browser",
             "mise reshim --system",
         ])
@@ -124,6 +125,7 @@ class SystemUpgradeTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(changes, [])
         self.assertIn("+ brew upgrade --formula --yes", result.stdout)
+        self.assertIn("+ brew upgrade --cask --greedy --yes", result.stdout)
         self.assertFalse(self.state.joinpath("last-run").exists())
 
     def read_log(self):
