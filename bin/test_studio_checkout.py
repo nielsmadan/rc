@@ -122,7 +122,8 @@ class StudioCheckoutTests(unittest.TestCase):
         self.assertEqual(result.stdout.splitlines(), [
             "rc: not deployed", "ac: " + git("log", "-1", "--format=%h %s", cwd=self.opt / "ac"),
             *(f"{tool}: not deployed"
-              for tool in ("loadout", "pratfall", "hooklinesinker", "claude", "codex", "pi", "droid", "opencode")),
+              for tool in ("loadout", "pratfall", "bellhop", "callboard", "slimemold", "ringleader",
+                           "hooklinesinker", "claude", "codex", "pi", "droid", "opencode")),
         ])
 
     def test_removes_untracked_files_on_deploy(self):
