@@ -9,4 +9,4 @@ if [ -f "$log" ] && [ "$(wc -c < "$log")" -ge 1048576 ]; then
     [ ! -f "$log.1" ] || mv -f "$log.1" "$log.2"
     mv -f "$log" "$log.1"
 fi
-exec /opt/bin/slimemold tick --as-clock >>"$log" 2>&1
+exec /opt/bin/slimemold tick --as-clock --apply >>"$log" 2>&1

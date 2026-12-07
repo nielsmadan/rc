@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ClockTemplateTest(unittest.TestCase):
-    def test_plist_runs_preview_with_bounded_logs(self):
+    def test_plist_dispatches_with_bounded_logs(self):
         plist = plistlib.loads((ROOT / "launchd/com.nielsmadan.slimemold-tick.plist").read_bytes())
         self.assertEqual(plist["StartInterval"], 300)
         self.assertEqual(plist["ProgramArguments"], ["/opt/rc/bin/slimemold-clock"])
@@ -28,7 +28,7 @@ class ClockTemplateTest(unittest.TestCase):
                 log.write_text(str(i) * 1048576)
                 p = subprocess.run(["/bin/sh", str(script)], env={"HOME": str(home), "PATH": os.defpath}, timeout=5, check=False)
                 self.assertEqual(p.returncode, 3)
-                self.assertEqual(log.read_text(), "tick --as-clock\ndiagnostic\n")
+                self.assertEqual(log.read_text(), "tick --as-clock --apply\ndiagnostic\n")
             self.assertEqual(sorted(p.name for p in log.parent.iterdir()), ["tick.log", "tick.log.1", "tick.log.2", "tick.log.3"])
             self.assertEqual([log.with_suffix(f".log.{i}").read_text()[0] for i in (1, 2, 3)], ["4", "3", "2"])
 

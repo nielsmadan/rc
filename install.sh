@@ -390,8 +390,7 @@ else
   fi
   load_agent com.nielsmadan.colima-watchdog "$COLIMA_WATCHDOG_PLIST"
 fi
-# Slime Mold's scheduler clock, every five minutes on the Studio; bin/slimemold-clock
-# decides whether a tick only previews or dispatches.
+# Slime Mold's scheduler clock, every five minutes on the Studio.
 if [ "$MACHINE_PROFILE" = studio ]; then
   SLIMEMOLD_TICK_PLIST="$HOME/Library/LaunchAgents/com.nielsmadan.slimemold-tick.plist"
   link slimemold-tick-agent launchd/com.nielsmadan.slimemold-tick.plist "$SLIMEMOLD_TICK_PLIST"
