@@ -67,8 +67,14 @@ printf '%s restart %s from %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "${chosen[*]}"
 restore() { "$BIN/slimemold" sync >/dev/null || echo "fleet-restart: slimemold sync failed; run it to restore the schedule" >&2; }
 trap restore EXIT
 
+# The clock allows one restart job per agent, so each chosen agent's row is swapped for one at this minute.
 {
-  cat "$schedule"
+  while IFS= read -r line; do
+    for agent in "${chosen[@]}"; do
+      case "$line" in *"\"agent\": \"$agent\", \"action\": \"restart\""*) continue 2 ;; esac
+    done
+    printf '%s\n' "$line"
+  done < "$schedule"
   for agent in "${chosen[@]}"; do
     printf '{"agent": "%s", "action": "restart", "cron": "%d %d * * *"}\n' "$agent" "$((10#$minute))" "$((10#$hour))"
   done
