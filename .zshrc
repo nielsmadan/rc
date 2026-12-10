@@ -279,6 +279,8 @@ export SOPS_EDITOR=nvim
 
 alias sec='sops edit $SOPS_SECRETS'
 alias secx='sops-exec'
+# The fleet's own store, on the Studio only.
+[[ -f ~/fleet/secrets.yaml ]] && alias fleet-sec='sops edit ~/fleet/secrets.yaml'
 
 # Dev helper functions (mksim, etc.)
 [ -f ~/.devrc ] && source ~/.devrc
