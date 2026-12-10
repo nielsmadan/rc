@@ -16,6 +16,7 @@ import asyncio
 import fcntl
 import logging
 from logging.handlers import RotatingFileHandler
+import os
 import sys
 from pathlib import Path
 
@@ -32,6 +33,11 @@ DEBOUNCE_SECONDS = 1.5
 RETRY_SECONDS = 2
 MAX_RETRY_SECONDS = 30
 MAX_SAVE_DELAY_SECONDS = 5
+HEARTBEAT_SECONDS = 30
+
+STATE_DIR = Path.home() / ".local/state/iterm-agent-resume"
+# .zshrc warns when this goes stale, so keep the path and interval in step with it.
+HEARTBEAT_FILE = STATE_DIR / "saver.heartbeat"
 
 connection = None
 app = None
@@ -244,6 +250,24 @@ async def _focus_loop():
                 await asyncio.sleep(1)
 
 
+async def _heartbeat_loop():
+    failing = False
+    while True:
+        try:
+            await app.async_get_variable("pid")
+            HEARTBEAT_FILE.touch()
+            if failing:
+                logger.info("heartbeat recovered")
+            failing = False
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            if not failing:
+                logger.exception("heartbeat failed")
+            failing = True
+        await asyncio.sleep(HEARTBEAT_SECONDS)
+
+
 async def main(_connection):
     global connection, app, agents
     connection = _connection
@@ -270,27 +294,40 @@ async def main(_connection):
         _layout_loop(iterm2.NewSessionMonitor),
         _layout_loop(iterm2.SessionTerminationMonitor),
         _focus_loop(),
+        _heartbeat_loop(),
         agents.watch(),
     )
 
 
 if __name__ == "__main__":
-    lock_dir = Path.home() / ".local/state/iterm-agent-resume"
-    lock_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with open(lock_dir / "saver.lock", "w") as daemon_lock:
+    STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    handler = RotatingFileHandler(
+        STATE_DIR / "saver.log", maxBytes=2_000_000, backupCount=3
+    )
+    handler.setFormatter(
+        logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+    )
+    logging.basicConfig(
+        level=logging.WARNING, handlers=[handler, logging.StreamHandler()]
+    )
+    logger.setLevel(logging.INFO)
+    logging.getLogger("arrangement_iterm").setLevel(logging.INFO)
+    # "a+" so a blocked instance can read the holder's pid instead of erasing it.
+    with open(STATE_DIR / "saver.lock", "a+") as daemon_lock:
         try:
             fcntl.flock(daemon_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            daemon_lock.seek(0)
+            holder = daemon_lock.read().strip() or "unknown"
+            logger.warning("saver not started: pid %s already holds the lock", holder)
             sys.exit("Arrangement saver is already running.")
-        handler = RotatingFileHandler(
-            lock_dir / "saver.log", maxBytes=2_000_000, backupCount=3
-        )
-        handler.setFormatter(
-            logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
-        )
-        logging.basicConfig(
-            level=logging.WARNING, handlers=[handler, logging.StreamHandler()]
-        )
-        logger.setLevel(logging.INFO)
-        logging.getLogger("arrangement_iterm").setLevel(logging.INFO)
-        iterm2.run_until_complete(main)
+        daemon_lock.truncate(0)
+        daemon_lock.write(f"{os.getpid()}\n")
+        daemon_lock.flush()
+        try:
+            iterm2.run_until_complete(main)
+        except Exception:
+            logger.exception("arrangement saver crashed")
+            raise
+        finally:
+            logger.warning("arrangement saver stopped")
