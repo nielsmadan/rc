@@ -100,6 +100,17 @@ class SystemInstallTests(unittest.TestCase):
             result.stdout,
         )
 
+    def test_check_makes_agent_browser_native_binaries_executable(self):
+        bin_dir = (self.mise / "installs/npm-agent-browser/0.41.2/node_modules/.mise"
+                   / "agent-browser@0.41.2/node_modules/agent-browser/bin")
+        bin_dir.mkdir(parents=True)
+        native = bin_dir / "agent-browser-darwin-arm64"
+        native.write_text("binary")
+        native.chmod(0o644)
+        result, _ = self.run_script("--check", "--profile", "studio")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"+ chmod 755 {native}", result.stdout)
+
     def test_check_skips_a_system_mise_dir_admin_owns(self):
         (self.mise / "installs").mkdir(parents=True)
         result, _ = self.run_script("--check", "--profile", "studio")

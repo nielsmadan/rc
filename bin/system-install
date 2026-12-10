@@ -338,6 +338,11 @@ run env HOMEBREW_RC_PROFILE="$PROFILE" brew bundle install --no-upgrade --file="
 if command -v mise >/dev/null 2>&1 || [ "$CHECK" = 1 ]; then
   run env "${MISE_SYSTEM_ENV[@]}" mise install --system &&
     run env "${MISE_SYSTEM_ENV[@]}" mise reshim --system
+  # mise installs npm packages without their install scripts, and agent-browser's
+  # is what makes its native binary executable.
+  for native in "$SYSTEM_MISE_DIR"/installs/npm-agent-browser/*/node_modules/.mise/agent-browser@*/node_modules/agent-browser/bin/agent-browser-darwin-*; do
+    [ -f "$native" ] && [ ! -x "$native" ] && run chmod 755 "$native"
+  done
 else
   echo "FAILED: mise is not on PATH after brew bundle" >&2
   FAILURES+=("mise not on PATH")
