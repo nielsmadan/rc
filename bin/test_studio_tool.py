@@ -88,6 +88,7 @@ class StudioToolTests(unittest.TestCase):
             "STUDIO_TOOL_PI_BASE": f"file://{self.sources}/pi",
             "STUDIO_TOOL_PI_RECORDS": f"file://{self.sources}/pi-records",
             "STUDIO_TOOL_DROID_BASE": f"file://{self.sources}/factory",
+            "STUDIO_TOOL_DEVIN_BASE": f"file://{self.sources}/devin",
             "STUDIO_TOOL_PYTHON": sys.executable,
             "STUDIO_TOOL_NODE_BIN": str(stubs),
             "STUDIO_TOOL_GPG": str(stubs / "gpg"),
@@ -154,6 +155,15 @@ class StudioToolTests(unittest.TestCase):
             for name, data in (members or {"opencode": b"opencode binary"}).items():
                 archive.writestr(name, data)
         self.release("anomalyco/opencode", f"v{version}", {"opencode-darwin-arm64.zip": buffer.getvalue()})
+
+    def publish_devin(self, version, files=None, manifest_version=None, checksum=None):
+        self.env["FAKE_TEAM"] = "83Z2LHX6XW"
+        bundle = tarball(files or {"bin/devin": b"devin binary", "libexec/devin-telemetry": b"telemetry"})
+        self.write(f"devin/{version}/devin-{version}-aarch64-apple-darwin.tar.gz", bundle)
+        self.write(f"devin/{version}/manifest.json", json.dumps({
+            "version": manifest_version or version,
+            "platforms": {"aarch64-apple-darwin": {"url": "ignored", "sha256": checksum or sha256(bundle)}},
+        }))
 
     def publish_pi(self, version, resolved="https://registry.npmjs.org/@earendil-works/pi-coding-agent/-/x.tgz"):
         pi = "@earendil-works/pi-coding-agent"
@@ -429,10 +439,35 @@ class StudioToolTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("opencode-darwin-arm64.zip has no opencode binary", result.stderr)
 
+    def test_installs_devin_signed_by_cognition(self):
+        self.publish_devin("3000.17.16")
+        result = self.run_tool("install", "devin", "3000.17.16")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.opt / "bin/devin").read_bytes(), b"devin binary")
+        self.assertEqual((self.opt / "tools/devin/3000.17.16/libexec/devin-telemetry").read_bytes(), b"telemetry")
+
+    def test_refuses_a_devin_bundle_that_misses_its_sha256(self):
+        self.publish_devin("3000.17.16", checksum="0" * 64)
+        result = self.run_tool("install", "devin", "3000.17.16")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("expected " + "0" * 64, result.stderr)
+
+    def test_refuses_a_devin_manifest_for_another_version(self):
+        self.publish_devin("3000.17.16", manifest_version="3000.17.15")
+        result = self.run_tool("install", "devin", "3000.17.16")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("devin's manifest is for '3000.17.15', not 3000.17.16", result.stderr)
+
+    def test_refuses_a_devin_bundle_without_the_binary(self):
+        self.publish_devin("3000.17.16", files={"README.md": b"hi"})
+        result = self.run_tool("install", "devin", "3000.17.16")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("has no bin/devin", result.stderr)
+
     def test_status_lists_every_tool(self):
         self.assertEqual(self.run_tool("status").stdout.splitlines(), [
             f"{tool}: not deployed"
-            for tool in ("loadout", "pratfall", "bellhop", "callboard", "slimemold", "ringleader", "hooklinesinker", "claude", "codex", "pi", "droid", "opencode")])
+            for tool in ("loadout", "pratfall", "bellhop", "callboard", "slimemold", "ringleader", "hooklinesinker", "claude", "codex", "pi", "droid", "opencode", "devin")])
 
 
 if __name__ == "__main__":

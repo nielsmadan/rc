@@ -20,6 +20,7 @@ bin/studio-checkout. Installs an exact release of one of these tools under
   pi                 pi.dev's release lockfile, through npm ci
   droid              Factory's release binary and its published sha256
   opencode           Anomaly's GitHub release zip
+  devin              Cognition's release bundle, by its manifest's sha256
 current and previous link to the live and the replaced version; the commands in
 /opt/bin go through current, so a deploy or a rollback is one link switch.
 EOF
@@ -36,19 +37,21 @@ PI_BASE="${STUDIO_TOOL_PI_BASE:-https://pi.dev/api/installer/releases}"
 # pi.dev serves a release's record at <base>/<version>, its files below it.
 PI_RECORDS="${STUDIO_TOOL_PI_RECORDS:-$PI_BASE}"
 DROID_BASE="${STUDIO_TOOL_DROID_BASE:-https://downloads.factory.ai/factory-cli/releases}"
+DEVIN_BASE="${STUDIO_TOOL_DEVIN_BASE:-https://static.devin.ai/cli}"
 PYTHON="${STUDIO_TOOL_PYTHON:-/usr/local/share/mise/installs/python/3.14/bin/python3}"
 NODE_BIN="${STUDIO_TOOL_NODE_BIN:-/usr/local/share/mise/installs/node/24/bin}"
 GPG="${STUDIO_TOOL_GPG:-/opt/homebrew/bin/gpg}"
 GPGV="${STUDIO_TOOL_GPGV:-/opt/homebrew/bin/gpgv}"
 CODESIGN="${STUDIO_TOOL_CODESIGN:-/usr/bin/codesign}"
 
-TOOL_NAMES="loadout pratfall bellhop callboard slimemold ringleader hooklinesinker claude codex pi droid opencode"
+TOOL_NAMES="loadout pratfall bellhop callboard slimemold ringleader hooklinesinker claude codex pi droid opencode devin"
 # Anthropic's release signing key and the publishers' Apple team IDs.
 CLAUDE_KEY_FPR=31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
 CLAUDE_TEAM=Q6L2SF6YDW
 CODEX_TEAM=2DC432GLL2
 DROID_TEAM=SW6TL4V6Q5
 OPENCODE_TEAM=5NZ4Q7NXJ4
+DEVIN_TEAM=83Z2LHX6XW
 PI_PACKAGE=@earendil-works/pi-coding-agent
 VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$'
 KEEP=3
@@ -304,6 +307,31 @@ install_droid() {
   check_sha256 "$sum" "$dir/bin/droid"
   chmod 755 "$dir/bin/droid"
   check_team "$dir/bin/droid" "$DROID_TEAM"
+}
+
+# The manifest sits next to the bundle on Cognition's host, so the team ID is what ties it to Cognition.
+install_devin() {
+  local v="$1" dir="$2" asset="devin-$1-aarch64-apple-darwin.tar.gz" sum
+  fetch "$DEVIN_BASE/$v/manifest.json" "$WORK/devin-manifest.json" || die "no devin release $v"
+  sum="$("$PYTHON" -I - "$WORK/devin-manifest.json" "$v" <<'PY'
+import json, sys
+manifest = json.load(open(sys.argv[1]))
+if manifest.get("version") != sys.argv[2]:
+    sys.exit(f"studio-tool: devin's manifest is for {manifest.get('version')!r}, not {sys.argv[2]}")
+print((manifest.get("platforms", {}).get("aarch64-apple-darwin") or {}).get("sha256", ""))
+PY
+)" || exit 1
+  [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || die "devin $v: the manifest lists no sha256 for aarch64-apple-darwin"
+  fetch "$DEVIN_BASE/$v/$asset" "$WORK/$asset" || die "no $asset in devin's $v release"
+  check_sha256 "$sum" "$WORK/$asset"
+  mkdir -p "$dir"
+  /usr/bin/tar -xzf "$WORK/$asset" -C "$dir" || die "$asset does not unpack"
+  [ -f "$dir/bin/devin" ] || die "$asset has no bin/devin"
+  chmod 755 "$dir/bin/devin"
+  check_team "$dir/bin/devin" "$DEVIN_TEAM"
+  if [ -f "$dir/libexec/devin-telemetry" ]; then
+    check_team "$dir/libexec/devin-telemetry" "$DEVIN_TEAM"
+  fi
 }
 
 install_opencode() {
