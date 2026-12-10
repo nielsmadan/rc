@@ -282,12 +282,28 @@ class StudioToolTests(unittest.TestCase):
         run = subprocess.run([str(self.opt / "bin/loadout")], capture_output=True, text=True)
         self.assertEqual(run.stdout, "loadout 1.0.0\n")
 
-    def test_refuses_a_loadout_lock_it_cannot_read_fully(self):
+    def test_skips_a_dependency_whose_marker_does_not_match(self):
         self.publish_wheel("nielsmadan/loadout", "loadout", "1.0.0", "loadout",
                            lock_dependencies=['{ name = "colorama", marker = "sys_platform == \'win32\'" }'])
         result = self.run_tool("install", "loadout", "1.0.0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        run = subprocess.run([str(self.opt / "bin/loadout")], capture_output=True, text=True)
+        self.assertEqual(run.stdout, "loadout 1.0.0\n")
+
+    def test_follows_a_dependency_whose_marker_matches(self):
+        self.publish_wheel("nielsmadan/loadout", "loadout", "1.0.0", "loadout",
+                           lock_dependencies=['{ name = "typing-extensions", marker = "python_full_version >= \'3.0\'" }'],
+                           lock_packages='\n[[package]]\nname = "typing-extensions"\nversion = "4.0"\n')
+        result = self.run_tool("install", "loadout", "1.0.0")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("gives colorama a marker", result.stderr)
+        self.assertIn("uv.lock has no hashes for typing-extensions", result.stderr)
+
+    def test_refuses_a_marker_it_cannot_read(self):
+        self.publish_wheel("nielsmadan/loadout", "loadout", "1.0.0", "loadout",
+                           lock_dependencies=['{ name = "colorama", marker = "sys_platform =! \'win32\'" }'])
+        result = self.run_tool("install", "loadout", "1.0.0")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("gives colorama a marker it cannot read", result.stderr)
 
     def test_installs_pratfall_without_a_lock_and_links_prat(self):
         self.publish_wheel("nielsmadan/pratfall", "pratfall", "1.1.0", "prat")

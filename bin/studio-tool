@@ -124,6 +124,7 @@ install_wheel() {
   tar -xzf "$WORK/$sdist" -C "$WORK" "$dist-$v/uv.lock" 2>/dev/null || true
   "$PYTHON" -I - "$WORK/$dist-$v" "$dist" > "$WORK/requirements.txt" <<'PY'
 import os, sys, tomllib
+from pip._vendor.packaging.markers import InvalidMarker, Marker
 root, dist = sys.argv[1:3]
 if not tomllib.load(open(os.path.join(root, "pyproject.toml"), "rb"))["project"].get("dependencies"):
     sys.exit(0)
@@ -140,8 +141,12 @@ while todo:
         if extra not in optional:
             sys.exit(f"studio-tool: uv.lock lists no extra {extra!r} for {name}")
     for dep in package.get("dependencies", []) + [d for extra in extras for d in optional[extra]]:
-        if "marker" in dep:
-            sys.exit(f"studio-tool: uv.lock gives {dep['name']} a marker; teach studio-tool to read it")
+        try:
+            # Evaluated for this interpreter, which also runs the tool's venv.
+            if "marker" in dep and not Marker(dep["marker"]).evaluate():
+                continue
+        except InvalidMarker as error:
+            sys.exit(f"studio-tool: uv.lock gives {dep['name']} a marker it cannot read: {error}")
         key = (dep["name"], tuple(sorted(dep.get("extra", []))))
         if key not in visited:
             visited.add(key)
