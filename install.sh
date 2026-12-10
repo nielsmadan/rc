@@ -295,6 +295,7 @@ link colima           "$COLIMA_CONFIG" ~/.colima/default/colima.yaml
 if [ -n "$MACHINE_PROFILE" ]; then
   link studio-deploy  bin/studio-deploy ~/.local/bin/studio-deploy
   link package-audit bin/package-audit ~/.local/bin/package-audit
+  link fleet-restart bin/fleet-restart ~/.local/bin/fleet-restart
 fi
 # Its counterpart on the MacBook: pushes the Studio clones and runs studio-deploy.
 if [ -z "$MACHINE_PROFILE" ]; then

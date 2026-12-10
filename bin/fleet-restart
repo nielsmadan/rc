@@ -1,0 +1,89 @@
+#!/bin/bash
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+usage: fleet-restart [<agent>...]
+
+Restarts the named permanent agents right away, or every agent with a restart
+slot when none are named, through the clock's own protocol: a notice from
+slimemold-clock, the agent saves and exits itself, then one fresh session.
+
+For Niels, from his own terminal on the Mac Studio. It refuses without a
+terminal and inside an agent session, and asks for "restart" to be typed.
+It adds a restart at the current minute to the clock's schedule, runs clock
+ticks until each agent's fresh session is up (at most 10 minutes), then
+restores the schedule with `slimemold sync`.
+EOF
+}
+
+# Test seams.
+BIN="${FLEET_RESTART_BIN:-/opt/bin}"
+WAIT="${FLEET_RESTART_WAIT:-600}"
+PAUSE="${FLEET_RESTART_PAUSE:-20}"
+
+# The clock in service mode uses these default locations, whatever XDG says.
+CONFIG="$HOME/.config/slimemold/config.toml"
+FIRED="$HOME/.local/state/slimemold/clock/fired"
+LOGS="$HOME/Library/Logs/slimemold"
+
+die() { printf 'fleet-restart: %s\n' "$*" >&2; exit 1; }
+
+case "${1:-}" in -h|--help) usage; exit 0 ;; esac
+
+[ -t 0 ] && [ -t 1 ] || die "run it yourself from a terminal"
+if "$BIN/bellhop" whoami >/dev/null 2>&1; then
+  die "refusing inside an agent session; run it from your own terminal"
+fi
+
+[ -r "$CONFIG" ] || die "no slimemold config at $CONFIG"
+schedule="$(sed -n 's/^schedule_file *= *"\(.*\)"$/\1/p' "$CONFIG")"
+[ -n "$schedule" ] || die "$CONFIG names no schedule_file"
+case "$schedule" in /*) ;; *) schedule="${CONFIG%/*}/$schedule" ;; esac
+[ -r "$schedule" ] || die "no schedule at $schedule; run slimemold sync"
+
+known=()
+while IFS= read -r agent; do known+=("$agent"); done < <(
+  sed -n 's/.*"agent": *"\([^"]*\)", *"action": *"restart".*/\1/p' "$schedule")
+[ "${#known[@]}" -gt 0 ] || die "the schedule has no restart slots"
+
+[ "$#" -gt 0 ] || set -- "${known[@]}"
+chosen=()
+for agent in "$@"; do
+  case " ${known[*]} " in
+    *" $agent "*) chosen+=("$agent") ;;
+    *) die "no restart slot for '$agent' (known: ${known[*]})" ;;
+  esac
+done
+
+printf 'Restart now: %s\nType restart to go on: ' "${chosen[*]}"
+read -r answer < /dev/tty
+[ "$answer" = restart ] || die "not confirmed; nothing changed"
+
+mkdir -p "$LOGS"
+read -r now hour minute < <(date '+%Y%m%d-%H%M %H %M')
+printf '%s restart %s from %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "${chosen[*]}" "$(tty)" >> "$LOGS/restart.log"
+
+restore() { "$BIN/slimemold" sync >/dev/null || echo "fleet-restart: slimemold sync failed; run it to restore the schedule" >&2; }
+trap restore EXIT
+
+{
+  cat "$schedule"
+  for agent in "${chosen[@]}"; do
+    printf '{"agent": "%s", "action": "restart", "cron": "%d %d * * *"}\n' "$agent" "$((10#$minute))" "$((10#$hour))"
+  done
+} > "$schedule.restart"
+mv "$schedule.restart" "$schedule"
+
+deadline=$(( $(date +%s) + WAIT ))
+while :; do
+  "$BIN/slimemold" tick --as-clock --apply 2>&1 | tee -a "$LOGS/tick.log" || true
+  waiting=()
+  for agent in "${chosen[@]}"; do
+    [ -e "$FIRED/${agent}__$now.json" ] || waiting+=("$agent")
+  done
+  [ "${#waiting[@]}" -eq 0 ] && { echo "fleet-restart: fresh sessions for ${chosen[*]}"; exit 0; }
+  [ "$(date +%s)" -lt "$deadline" ] || die "still waiting for ${waiting[*]}; see $LOGS/tick.log"
+  echo "fleet-restart: waiting for ${waiting[*]}"
+  sleep "$PAUSE"
+done
