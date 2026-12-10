@@ -4,6 +4,7 @@ set -euo pipefail
 usage() {
   cat <<'EOF'
 usage: studio-tool install <tool> <version>
+       studio-tool install slimemold [<commit>]
        studio-tool rollback <tool>
        studio-tool status [<tool>...]
 
@@ -12,7 +13,7 @@ bin/studio-checkout. Installs an exact release of one of these tools under
 /opt/tools/<tool>/<version>, from that tool's own release files only:
   loadout, pratfall  GitHub release wheel, dependencies locked by its uv.lock
   bellhop, callboard the same
-  slimemold          the same
+  slimemold          the same, or a commit on its main built from source
   ringleader         the same
   hooklinesinker     GitHub release binary, checked against SHA256SUMS too
   claude             Anthropic's signed release manifest and binary
@@ -21,6 +22,9 @@ bin/studio-checkout. Installs an exact release of one of these tools under
   droid              Factory's release binary and its published sha256
   opencode           Anomaly's GitHub release zip
   devin              Cognition's release bundle, by its manifest's sha256
+A slimemold commit (default: the tip of main) is fetched into a cache, built
+with the hatchling pinned in studio/build-requirements.txt and installed as
+main-<12-char sha>, with its dependencies locked by that commit's uv.lock.
 current and previous link to the live and the replaced version; the commands in
 /opt/bin go through current, so a deploy or a rollback is one link switch.
 EOF
@@ -38,6 +42,8 @@ PI_BASE="${STUDIO_TOOL_PI_BASE:-https://pi.dev/api/installer/releases}"
 PI_RECORDS="${STUDIO_TOOL_PI_RECORDS:-$PI_BASE}"
 DROID_BASE="${STUDIO_TOOL_DROID_BASE:-https://downloads.factory.ai/factory-cli/releases}"
 DEVIN_BASE="${STUDIO_TOOL_DEVIN_BASE:-https://static.devin.ai/cli}"
+SLIMEMOLD_REPO="${STUDIO_TOOL_SLIMEMOLD_REPO:-https://github.com/nielsmadan/slimemold.git}"
+BUILD_REQUIREMENTS="${STUDIO_TOOL_BUILD_REQUIREMENTS:-${BASH_SOURCE[0]%/*}/../studio/build-requirements.txt}"
 PYTHON="${STUDIO_TOOL_PYTHON:-/usr/local/share/mise/installs/python/3.14/bin/python3}"
 NODE_BIN="${STUDIO_TOOL_NODE_BIN:-/usr/local/share/mise/installs/node/24/bin}"
 GPG="${STUDIO_TOOL_GPG:-/opt/homebrew/bin/gpg}"
@@ -125,7 +131,13 @@ install_wheel() {
   done
   tar -xzf "$WORK/$sdist" -C "$WORK" "$dist-$v/pyproject.toml" || die "$sdist has no pyproject.toml"
   tar -xzf "$WORK/$sdist" -C "$WORK" "$dist-$v/uv.lock" 2>/dev/null || true
-  "$PYTHON" -I - "$WORK/$dist-$v" "$dist" > "$WORK/requirements.txt" <<'PY'
+  install_locked "$dist" "$WORK/$dist-$v" "$WORK/$wheel" "$dir"
+}
+
+# A wheel in its own venv, with the dependencies <root>'s pyproject.toml names, pinned by hash from its uv.lock.
+install_locked() {
+  local dist="$1" root="$2" wheel="$3" dir="$4"
+  "$PYTHON" -I - "$root" "$dist" > "$WORK/requirements.txt" <<'PY'
 import os, sys, tomllib
 from pip._vendor.packaging.markers import InvalidMarker, Marker
 root, dist = sys.argv[1:3]
@@ -168,7 +180,7 @@ PY
       --require-hashes --only-binary=:all: --no-deps -r "$WORK/requirements.txt"
   fi
   "$dir/bin/python" -I -m pip --isolated install --quiet --no-cache-dir --disable-pip-version-check \
-    --no-deps --no-index "$WORK/$wheel"
+    --no-deps --no-index "$wheel"
 }
 
 install_loadout() {
@@ -189,6 +201,36 @@ install_callboard() {
 
 install_slimemold() {
   install_wheel nielsmadan/slimemold slimemold "$@"
+}
+
+slimemold_cache() { echo "$TOOLS/slimemold/.src.git"; }
+
+# The commit <ref> names, refused unless it is on the fetched main.
+slimemold_commit() {
+  local ref="${1:-origin/main}" cache commit
+  case "$ref" in -*|*..*) die "invalid ref '$ref'" ;; esac
+  [[ "$ref" =~ ^[A-Za-z0-9._/-]+$ ]] || die "invalid ref '$ref'"
+  cache="$(slimemold_cache)"
+  [ -d "$cache" ] || git init --quiet --bare "$cache"
+  git -C "$cache" fetch --quiet --no-tags "$SLIMEMOLD_REPO" "+refs/heads/main:refs/remotes/origin/main" \
+    || die "could not fetch slimemold's main"
+  commit="$(git -C "$cache" rev-parse --verify --quiet "$ref^{commit}")" || die "no commit '$ref' in slimemold"
+  git -C "$cache" merge-base --is-ancestor "$commit" refs/remotes/origin/main \
+    || die "$ref ($commit) is not on slimemold's main; only commits on main are deployed"
+  echo "$commit"
+}
+
+install_slimemold_commit() {
+  local commit="$1" dir="$2" wheel
+  git -C "$(slimemold_cache)" archive --format=tar --prefix=src/ "$commit" | tar -xf - -C "$WORK"
+  "$PYTHON" -I -m venv "$WORK/build"
+  "$WORK/build/bin/python" -I -m pip --isolated install --quiet --no-cache-dir --disable-pip-version-check \
+    --require-hashes --only-binary=:all: --no-deps -r "$BUILD_REQUIREMENTS"
+  "$WORK/build/bin/python" -I -m pip --isolated wheel --quiet --no-cache-dir --disable-pip-version-check \
+    --no-deps --no-build-isolation --no-index -w "$WORK/dist" "$WORK/src"
+  wheel="$(echo "$WORK"/dist/slimemold-*.whl)"
+  [ -f "$wheel" ] || die "building slimemold $commit made no wheel"
+  install_locked slimemold "$WORK/src" "$wheel" "$dir"
 }
 
 install_ringleader() {
@@ -401,18 +443,28 @@ switch_to() {
 }
 
 install_tool() {
-  local tool="$1" v="$2" dir
+  local tool="$1" v="$2" dir installer
   known "$tool"
-  [[ "$v" =~ $VERSION_RE ]] || die "'$v' is not an exact version like 1.2.3"
+  if [ "$tool" = slimemold ] && ! [[ "$v" =~ $VERSION_RE ]]; then
+    installer=install_slimemold_commit
+  else
+    [[ "$v" =~ $VERSION_RE ]] || die "'$v' is not an exact version like 1.2.3"
+    installer="install_$tool"
+  fi
   [ -d "$TOOLS" ] && [ -d "$BIN" ] || die "$TOOLS or $BIN does not exist; admin creates them with bin/system-install"
   mkdir -p "$TOOLS/$tool" "$HOME" "$XDG_CACHE_HOME"
   lock "$tool"
+  local source="$v"
+  if [ "$installer" = install_slimemold_commit ]; then
+    source="$(slimemold_commit "$v")" || exit 1
+    v="main-${source:0:12}"
+  fi
   dir="$TOOLS/$tool/$v"
   if [ ! -f "$(complete_marker "$tool" "$v")" ]; then
     rm -rf "$dir"
     WORK="$(mktemp -d "$TOOLS/.work.XXXXXX")"
     PARTIAL="$dir"
-    "install_$tool" "$v" "$dir"
+    "$installer" "$source" "$dir"
     [ -x "$dir/bin/$(command_of "$tool")" ] || die "$tool $v installed no $(command_of "$tool") command"
     touch "$(complete_marker "$tool" "$v")"
     PARTIAL=""
@@ -447,7 +499,10 @@ status() {
 trap cleanup EXIT
 case "${1:-}" in
   -h|--help) usage ;;
-  install) [ $# -eq 3 ] || die "usage: studio-deploy <tool> <version> (an exact version)"; install_tool "$2" "$3" ;;
+  install)
+    [ $# -eq 3 ] || { [ $# -eq 2 ] && [ "$2" = slimemold ]; } \
+      || die "usage: studio-deploy <tool> <version> (an exact version), or studio-deploy slimemold [<commit>]"
+    install_tool "$2" "${3:-}" ;;
   rollback) [ $# -eq 2 ] || { usage >&2; exit 2; }; rollback "$2" ;;
   status) shift; if [ $# -gt 0 ]; then status "$@"; else status $TOOL_NAMES; fi ;;
   *) usage >&2; exit 2 ;;

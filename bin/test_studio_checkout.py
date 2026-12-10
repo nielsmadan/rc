@@ -115,6 +115,10 @@ class StudioCheckoutTests(unittest.TestCase):
         self.assertIn("'latest' is not an exact version", self.run_script("claude", "latest").stderr)
         self.assertIn("claude is not deployed", self.run_script("--rollback", "claude").stderr)
 
+    def test_hands_slimemold_without_a_version_to_studio_tool(self):
+        self.assertIn("or studio-deploy slimemold [<commit>]", self.run_script("claude").stderr)
+        self.assertIn("admin creates them with bin/system-install", self.run_script("slimemold").stderr)
+
     def test_status_lists_the_repos_then_the_tools(self):
         self.run_script("ac")
         result = self.run_script("--status")

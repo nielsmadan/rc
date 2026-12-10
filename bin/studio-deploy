@@ -5,6 +5,7 @@ usage() {
   cat <<'EOF'
 usage: studio-deploy <repo> [<ref>]
        studio-deploy <tool> <version>
+       studio-deploy slimemold [<commit>]
        studio-deploy --rollback <repo|tool>
        studio-deploy --status [<repo|tool>...]
 
@@ -20,6 +21,8 @@ through sudo); then this re-renders, as you, what reads it:
 
 <ref> defaults to the tip of the repo's default branch (rc: master, ac: main),
 and only a commit on that branch is accepted.
+slimemold also deploys from a commit on its main (default: the tip), built
+from source, so a merged change needs no release.
 --rollback goes back to the commit or version the last deploy replaced, and
 re-renders.
 EOF

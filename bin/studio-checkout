@@ -19,7 +19,7 @@ Each checkout records the commit it replaced; --rollback goes back to it.
 A tool (loadout, pratfall, bellhop, callboard, slimemold, ringleader, hooklinesinker, claude,
 codex, pi, droid, opencode, devin)
 is handed to bin/studio-tool, which installs that exact release under
-/opt/tools.
+/opt/tools, or for slimemold a commit on its main.
 EOF
 }
 
