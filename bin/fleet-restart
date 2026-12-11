@@ -62,6 +62,10 @@ read -r answer < /dev/tty
 
 mkdir -p "$LOGS"
 read -r now hour minute < <(date '+%Y%m%d-%H%M %H %M')
+# A fired record names only agent and minute, so one already there (a keepalive launch) would pass for ours.
+for agent in "${chosen[@]}"; do
+  [ ! -e "$FIRED/${agent}__$now.json" ] || die "$agent already has a fired slot at this minute; run it again in a minute"
+done
 printf '%s restart %s from %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "${chosen[*]}" "$(tty)" >> "$LOGS/restart.log"
 
 restore() { "$BIN/slimemold" sync >/dev/null || echo "fleet-restart: slimemold sync failed; run it to restore the schedule" >&2; }

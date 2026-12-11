@@ -4,6 +4,7 @@ import pty
 import select
 import subprocess
 import tempfile
+import time
 import unittest
 
 
@@ -155,6 +156,18 @@ class FleetRestartTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("no restart slot for 'hestia' (known: brigid enki)", result.stdout)
         self.assertEqual(self.calls(), [])
+
+    def test_refuses_when_the_agent_already_fired_at_this_minute(self):
+        fired = self.home / ".local/state/slimemold/clock/fired"
+        fired.mkdir(parents=True)
+        now = time.time()
+        for moment in (now, now + 60):
+            (fired / f"enki__{time.strftime('%Y%m%d-%H%M', time.localtime(moment))}.json").touch()
+        result = self.run_in_terminal("enki")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("enki already has a fired slot at this minute", result.stdout)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.schedule.read_text(), NIGHTLY)
 
     def test_restores_the_schedule_when_a_restart_never_fires(self):
         result = self.run_in_terminal("enki", FAKE_NEVER_FIRES="1")
