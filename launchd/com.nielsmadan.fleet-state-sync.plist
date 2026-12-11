@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.nielsmadan.fleet-state-sync</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/opt/rc/bin/fleet-service</string>
+        <string>fleet-state-sync</string>
+        <string>/opt/ac/bin/sops-exec</string>
+        <string>/opt/rc/bin/fleet-state-sync</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/ac/bin:/opt/bin:/usr/local/share/mise/shims:/opt/homebrew/bin:/usr/bin:/bin</string>
+        <key>AGENT_REQUIRE_SECRETS</key>
+        <string>1</string>
+    </dict>
+    <key>StartInterval</key>
+    <integer>1800</integer>
+</dict>
+</plist>

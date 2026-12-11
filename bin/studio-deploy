@@ -44,6 +44,7 @@ AGENT_FILES=(
   "com.nielsmadan.lightbooth launchd/com.nielsmadan.lightbooth.plist bin/fleet-service"
   "com.nielsmadan.stagedoor-serve launchd/com.nielsmadan.stagedoor-serve.plist bin/fleet-service"
   "com.nielsmadan.stagedoor-relay launchd/com.nielsmadan.stagedoor-relay.plist bin/fleet-service"
+  "com.nielsmadan.fleet-state-sync launchd/com.nielsmadan.fleet-state-sync.plist bin/fleet-service bin/fleet-state-sync"
 )
 
 head_of() { git -c safe.directory="$ROOT/$1" -C "$ROOT/$1" rev-parse --verify --quiet HEAD 2>/dev/null; }

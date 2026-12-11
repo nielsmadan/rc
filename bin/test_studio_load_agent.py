@@ -115,8 +115,17 @@ class StudioLoadAgentTests(unittest.TestCase):
         self.assertIn(message, result.stderr)
         self.assertEqual(calls, [])
 
-    def test_refuses_a_label_outside_the_list(self):
+    def test_refuses_a_label_outside_rcs_namespace(self):
         self.assert_refused(["load", "com.example.evil"], 2, "usage:")
+
+    def test_refuses_a_label_that_could_leave_the_plist_dir(self):
+        self.assert_refused(["load", "com.nielsmadan.../evil"], 2, "usage:")
+
+    def test_refuses_an_rc_label_without_a_plist(self):
+        result, calls = self.run_helper("load", "com.nielsmadan.not-shipped")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("is missing", result.stderr)
+        self.assertEqual(calls, [])
 
     def test_refuses_a_path_given_as_the_label(self):
         self.assert_refused(["load", str(self.plist)], 2, "usage:")

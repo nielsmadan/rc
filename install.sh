@@ -399,7 +399,8 @@ if [ "$MACHINE_PROFILE" = studio ]; then
     load_agent com.nielsmadan.slimemold-tick "$SLIMEMOLD_TICK_PLIST"
   fi
   # The fleet's web view and Telegram gateway, each kept running by launchd.
-  for service in lightbooth stagedoor-serve stagedoor-relay; do
+  # And the state committer, every 30 minutes.
+  for service in lightbooth stagedoor-serve stagedoor-relay fleet-state-sync; do
     service_plist="$HOME/Library/LaunchAgents/com.nielsmadan.$service.plist"
     link "$service-agent" "launchd/com.nielsmadan.$service.plist" "$service_plist"
     is_skipped "$service-agent" || load_agent "com.nielsmadan.$service" "$service_plist"
