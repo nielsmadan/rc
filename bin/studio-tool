@@ -6,6 +6,7 @@ usage() {
 usage: studio-tool install <tool> <version>
        studio-tool install slimemold [<commit>]
        studio-tool rollback <tool>
+       studio-tool activate <tool> <installed version>
        studio-tool status [<tool>...]
 
 The deploy user's half of `studio-deploy <tool> <version>`, run through
@@ -27,6 +28,8 @@ with the hatchling pinned in studio/build-requirements.txt and installed as
 main-<12-char sha>, with its dependencies locked by that commit's uv.lock.
 current and previous link to the live and the replaced version; the commands in
 /opt/bin go through current, so a deploy or a rollback is one link switch.
+activate switches to a version that is still installed (an exact version, or
+main-<12-char sha> for slimemold), offline; it fails if that version is gone.
 EOF
 }
 
@@ -482,6 +485,17 @@ rollback() {
   switch_to "$tool" "$previous"
 }
 
+activate() {
+  local tool="$1" v="$2"
+  known "$tool"
+  [[ "$v" =~ $VERSION_RE ]] || { [ "$tool" = slimemold ] && [[ "$v" =~ ^main-[0-9a-f]{12}$ ]]; } \
+    || die "'$v' is not an installed version name like 1.2.3 (or main-<12-char sha> for slimemold)"
+  [ -d "$TOOLS/$tool" ] || die "$tool is not deployed"
+  lock "$tool"
+  [ -f "$(complete_marker "$tool" "$v")" ] || die "$tool $v is not installed"
+  switch_to "$tool" "$v"
+}
+
 status() {
   local tool current previous
   for tool in "$@"; do
@@ -504,6 +518,7 @@ case "${1:-}" in
       || die "usage: studio-deploy <tool> <version> (an exact version), or studio-deploy slimemold [<commit>]"
     install_tool "$2" "${3:-}" ;;
   rollback) [ $# -eq 2 ] || { usage >&2; exit 2; }; rollback "$2" ;;
+  activate) [ $# -eq 3 ] || { usage >&2; exit 2; }; activate "$2" "$3" ;;
   status) shift; if [ $# -gt 0 ]; then status "$@"; else status $TOOL_NAMES; fi ;;
   *) usage >&2; exit 2 ;;
 esac

@@ -580,6 +580,44 @@ class StudioToolTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.slimemold_says(), "slimemold 0.1.0")
 
+    def test_activates_an_installed_slimemold_commit_offline(self):
+        shas = self.publish_slimemold_repo(["first", "second"])
+        self.run_tool("install", "slimemold", shas[0][:7])
+        self.run_tool("install", "slimemold", shas[1][:7])
+        (self.sources / "slimemold.git").rename(self.sources / "gone.git")
+        result = self.run_tool("activate", "slimemold", f"main-{shas[0][:12]}")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.slimemold_says(), "slimemold first")
+        self.assertEqual(self.run_tool("status", "slimemold").stdout,
+                         f"slimemold: main-{shas[0][:12]} (rollback to main-{shas[1][:12]})\n")
+
+    def test_activates_an_installed_release(self):
+        for version in ("2.1.0", "2.2.0", "2.3.0"):
+            self.publish_claude(version, binary=version.encode())
+            self.run_tool("install", "claude", version)
+        result = self.run_tool("activate", "claude", "2.1.0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.opt / "bin/claude").read_bytes(), b"2.1.0")
+
+    def test_refuses_to_activate_a_version_that_is_not_installed(self):
+        shas = self.publish_slimemold_repo(["first"])
+        self.run_tool("install", "slimemold")
+        result = self.run_tool("activate", "slimemold", "main-0123456789ab")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("slimemold main-0123456789ab is not installed", result.stderr)
+        self.assertEqual(self.current("slimemold"), f"main-{shas[0][:12]}")
+
+    def test_refuses_to_activate_a_name_outside_the_version_forms(self):
+        shas = self.publish_slimemold_repo(["first"])
+        self.run_tool("install", "slimemold")
+        for name in ("../current", "current", "main-XYZ", f"main-{shas[0][:7]}"):
+            with self.subTest(name):
+                result = self.run_tool("activate", "slimemold", name)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("is not an installed version name", result.stderr)
+        result = self.run_tool("activate", "claude", "main-0123456789ab")
+        self.assertIn("is not an installed version name", result.stderr)
+
     def test_status_lists_every_tool(self):
         self.assertEqual(self.run_tool("status").stdout.splitlines(), [
             f"{tool}: not deployed"
