@@ -13,7 +13,7 @@ REQUIRED_EUID=0
 
 usage() {
   echo "usage: sudo $0 load|reload|unload <label>" >&2
-  echo "labels: com.nielsmadan.resource-log com.nielsmadan.colima-watchdog com.nielsmadan.slimemold-tick" >&2
+  echo "labels: com.nielsmadan.resource-log com.nielsmadan.colima-watchdog com.nielsmadan.slimemold-tick com.nielsmadan.lightbooth com.nielsmadan.stagedoor-serve com.nielsmadan.stagedoor-relay" >&2
   exit 2
 }
 
@@ -24,6 +24,7 @@ action="$1" label="$2"
 case "$action" in load|reload|unload) ;; *) usage ;; esac
 case "$label" in
   com.nielsmadan.resource-log|com.nielsmadan.colima-watchdog|com.nielsmadan.slimemold-tick) ;;
+  com.nielsmadan.lightbooth|com.nielsmadan.stagedoor-serve|com.nielsmadan.stagedoor-relay) ;;
   *) usage ;;
 esac
 

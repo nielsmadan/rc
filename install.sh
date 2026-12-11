@@ -398,6 +398,12 @@ if [ "$MACHINE_PROFILE" = studio ]; then
   if ! is_skipped slimemold-tick-agent; then
     load_agent com.nielsmadan.slimemold-tick "$SLIMEMOLD_TICK_PLIST"
   fi
+  # The fleet's web view and Telegram gateway, each kept running by launchd.
+  for service in lightbooth stagedoor-serve stagedoor-relay; do
+    service_plist="$HOME/Library/LaunchAgents/com.nielsmadan.$service.plist"
+    link "$service-agent" "launchd/com.nielsmadan.$service.plist" "$service_plist"
+    is_skipped "$service-agent" || load_agent "com.nielsmadan.$service" "$service_plist"
+  done
 fi
 # SaveWindowArrangement.py runs as an AutoLaunch daemon (auto-saves window
 # arrangements + registers the Cmd+S RPC). Drop the pre-daemon manual-script

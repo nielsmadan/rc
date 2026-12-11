@@ -10,9 +10,9 @@ usage: studio-deploy <repo> [<ref>]
        studio-deploy --status [<repo|tool>...]
 
 Deploys rc or ac, or an exact release of loadout, pratfall, bellhop, callboard,
-slimemold, ringleader, hooklinesinker, claude, codex, pi, droid, opencode or devin, on the Mac
-Studio, run as the shared user. The checkout at /opt/<repo>, or the install
-under /opt/tools/<tool>, happens as the deploy user (bin/studio-checkout,
+slimemold, ringleader, hooklinesinker, claude, codex, pi, droid, opencode, devin,
+stagedoor or lightbooth, on the Mac Studio, run as the shared user. The checkout
+at /opt/<repo>, or the install under /opt/tools/<tool>, happens as the deploy user (bin/studio-checkout,
 through sudo); then this re-renders, as you, what reads it:
   ac, loadout     /opt/ac/sync.sh --profile studio, then /opt/ac/bin/fleet-sync
   rc              /opt/rc/install.sh
@@ -41,6 +41,9 @@ AGENT_FILES=(
   "com.nielsmadan.colima-watchdog launchd/com.nielsmadan.colima-watchdog.plist bin/colima-watchdog"
   "com.nielsmadan.resource-log launchd/com.nielsmadan.resource-log.plist"
   "com.nielsmadan.slimemold-tick launchd/com.nielsmadan.slimemold-tick.plist"
+  "com.nielsmadan.lightbooth launchd/com.nielsmadan.lightbooth.plist bin/fleet-service"
+  "com.nielsmadan.stagedoor-serve launchd/com.nielsmadan.stagedoor-serve.plist bin/fleet-service"
+  "com.nielsmadan.stagedoor-relay launchd/com.nielsmadan.stagedoor-relay.plist bin/fleet-service"
 )
 
 head_of() { git -c safe.directory="$ROOT/$1" -C "$ROOT/$1" rev-parse --verify --quiet HEAD 2>/dev/null; }

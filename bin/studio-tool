@@ -23,6 +23,8 @@ bin/studio-checkout. Installs an exact release of one of these tools under
   droid              Factory's release binary and its published sha256
   opencode           Anomaly's GitHub release zip
   devin              Cognition's release bundle, by its manifest's sha256
+  stagedoor          GitHub release wheel, dependencies locked by its uv.lock
+  lightbooth         GitHub release tarball, checked against SHA256SUMS too
 A slimemold commit (default: the tip of main) is fetched into a cache, built
 with the hatchling pinned in studio/build-requirements.txt and installed as
 main-<12-char sha>, with its dependencies locked by that commit's uv.lock.
@@ -53,7 +55,7 @@ GPG="${STUDIO_TOOL_GPG:-/opt/homebrew/bin/gpg}"
 GPGV="${STUDIO_TOOL_GPGV:-/opt/homebrew/bin/gpgv}"
 CODESIGN="${STUDIO_TOOL_CODESIGN:-/usr/bin/codesign}"
 
-TOOL_NAMES="loadout pratfall bellhop callboard slimemold ringleader hooklinesinker claude codex pi droid opencode devin"
+TOOL_NAMES="loadout pratfall bellhop callboard slimemold ringleader hooklinesinker claude codex pi droid opencode devin stagedoor lightbooth"
 # Anthropic's release signing key and the publishers' Apple team IDs.
 CLAUDE_KEY_FPR=31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
 CLAUDE_TEAM=Q6L2SF6YDW
@@ -234,6 +236,26 @@ install_slimemold_commit() {
   wheel="$(echo "$WORK"/dist/slimemold-*.whl)"
   [ -f "$wheel" ] || die "building slimemold $commit made no wheel"
   install_locked slimemold "$WORK/src" "$wheel" "$dir"
+}
+
+install_stagedoor() {
+  install_wheel nielsmadan/stagedoor stagedoor "$@"
+}
+
+# A bundled server run by node 24 from mise; the launcher finds node through LIGHTBOOTH_NODE.
+install_lightbooth() {
+  local v="$1" dir="$2" asset="lightbooth-$1.tar.gz" sum listed
+  fetch "$GITHUB/nielsmadan/lightbooth/releases/download/v$v/SHA256SUMS" "$WORK/SHA256SUMS" ||
+    die "no lightbooth release $v"
+  check_sha256 "$(github_digest nielsmadan/lightbooth "v$v" SHA256SUMS)" "$WORK/SHA256SUMS"
+  sum="$(github_digest nielsmadan/lightbooth "v$v" "$asset")"
+  listed="$(awk -v a="$asset" '$2 == a || $2 == "*"a || $2 == "./"a {print $1}' "$WORK/SHA256SUMS")"
+  [ -n "$sum" ] && [ "$sum" = "$listed" ] || die "SHA256SUMS lists '$listed' for $asset, the release '$sum'"
+  fetch "$GITHUB/nielsmadan/lightbooth/releases/download/v$v/$asset" "$WORK/$asset"
+  check_sha256 "$sum" "$WORK/$asset"
+  mkdir -p "$dir"
+  tar -xzf "$WORK/$asset" -C "$dir" --strip-components 1 "lightbooth-$v" || die "$asset has no lightbooth-$v directory"
+  [ -f "$dir/lib/server.mjs" ] || die "$asset has no lib/server.mjs"
 }
 
 install_ringleader() {

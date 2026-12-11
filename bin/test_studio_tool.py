@@ -179,6 +179,14 @@ class StudioToolTests(unittest.TestCase):
         self.release("nielsmadan/hooklinesinker", f"v{version}",
                      {"hooklinesinker-macos-universal": binary, "SHA256SUMS": sums})
 
+    def publish_lightbooth(self, version, listed=None):
+        launcher = b"#!/bin/sh\necho lightbooth\n"
+        archive = tarball({f"lightbooth-{version}/bin/lightbooth": launcher,
+                           f"lightbooth-{version}/lib/server.mjs": b"// server\n"})
+        sums = f"{listed or sha256(archive)}  ./lightbooth-{version}.tar.gz\n".encode()
+        self.release("nielsmadan/lightbooth", f"v{version}",
+                     {f"lightbooth-{version}.tar.gz": archive, "SHA256SUMS": sums})
+
     def publish_droid(self, version, binary=b"droid binary", checksum=None):
         self.env["FAKE_TEAM"] = "SW6TL4V6Q5"
         self.write(f"factory/{version}/darwin/arm64/droid", binary)
@@ -437,6 +445,28 @@ class StudioToolTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("pratfall has dependencies but its sdist has no uv.lock", result.stderr)
 
+    def test_installs_stagedoor_from_its_wheel(self):
+        self.publish_wheel("nielsmadan/stagedoor", "stagedoor", "0.1.0", "stagedoor")
+        result = self.run_tool("install", "stagedoor", "0.1.0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.current("stagedoor"), "0.1.0")
+        self.assertTrue((self.opt / "bin/stagedoor").exists())
+
+    def test_installs_lightbooth_from_its_tarball(self):
+        self.publish_lightbooth("0.1.0")
+        result = self.run_tool("install", "lightbooth", "0.1.0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        run = subprocess.run([str(self.opt / "bin/lightbooth")], capture_output=True, text=True)
+        self.assertEqual(run.stdout, "lightbooth\n")
+        self.assertEqual((self.opt / "tools/lightbooth/current/lib/server.mjs").read_text(), "// server\n")
+
+    def test_refuses_lightbooth_when_its_sums_disagree(self):
+        self.publish_lightbooth("0.1.0", listed="0" * 64)
+        result = self.run_tool("install", "lightbooth", "0.1.0")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("SHA256SUMS lists", result.stderr)
+        self.assertIsNone(self.current("lightbooth"))
+
     def test_installs_hooklinesinker(self):
         self.publish_hooklinesinker("1.4.1")
         result = self.run_tool("install", "hooklinesinker", "1.4.1")
@@ -621,7 +651,8 @@ class StudioToolTests(unittest.TestCase):
     def test_status_lists_every_tool(self):
         self.assertEqual(self.run_tool("status").stdout.splitlines(), [
             f"{tool}: not deployed"
-            for tool in ("loadout", "pratfall", "bellhop", "callboard", "slimemold", "ringleader", "hooklinesinker", "claude", "codex", "pi", "droid", "opencode", "devin")])
+            for tool in ("loadout", "pratfall", "bellhop", "callboard", "slimemold", "ringleader", "hooklinesinker", "claude", "codex", "pi", "droid", "opencode", "devin",
+                         "stagedoor", "lightbooth")])
 
 
 if __name__ == "__main__":

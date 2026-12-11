@@ -1,0 +1,17 @@
+#!/bin/sh
+# Runs a long-lived fleet service for its LaunchAgent, logging to ~/Library/Logs/<name>.log.
+set -eu
+[ $# -ge 2 ] || { echo "usage: fleet-service <log name> <program> [args...]" >&2; exit 2; }
+name="$1"
+shift
+case "$name" in ''|*/*|.*) echo "fleet-service: bad log name '$name'" >&2; exit 2 ;; esac
+umask 077
+dir="$HOME/Library/Logs/fleet-services"
+mkdir -p "$dir"
+log="$dir/$name.log"
+if [ -f "$log" ] && [ "$(wc -c < "$log")" -ge 1048576 ]; then
+    [ ! -f "$log.2" ] || mv -f "$log.2" "$log.3"
+    [ ! -f "$log.1" ] || mv -f "$log.1" "$log.2"
+    mv -f "$log" "$log.1"
+fi
+exec "$@" >>"$log" 2>&1
