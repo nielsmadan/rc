@@ -406,20 +406,28 @@ if [[ $ZSH_EVAL_CONTEXT == file && -o login && -t 0 && -z ${ZSH_EXECUTION_STRING
 fi
 
 # SaveWindowArrangement.py touches its heartbeat every 30s while connected to iTerm2.
-# Checked from a shell at least two minutes old, so iTerm2's startup can't trip it.
+# Checked from a shell at least two minutes old, so iTerm2's startup can't trip it, and
+# a stale heartbeat must still be stale a minute later, so waking from sleep can't either.
 if [[ -o interactive && $TERM_PROGRAM == iTerm.app && -z $SSH_CONNECTION && -z $TMUX &&
       -e ~/Library/'Application Support'/iTerm2/Scripts/AutoLaunch/SaveWindowArrangement.py ]]; then
   zmodload zsh/datetime
   zmodload -F zsh/stat b:zstat
   _saver_checked_at=0
+  _saver_stale_since=
   _saver_warned=
   check_arrangement_saver() {
-    (( SECONDS >= 120 && EPOCHSECONDS - _saver_checked_at >= 300 )) || return
+    local interval=$(( _saver_stale_since ? 60 : 300 ))
+    (( SECONDS >= 120 && EPOCHSECONDS - _saver_checked_at >= interval )) || return
     _saver_checked_at=$EPOCHSECONDS
     local -a mtime
     if zstat -A mtime +mtime ~/.local/state/iterm-agent-resume/saver.heartbeat 2>/dev/null &&
         (( EPOCHSECONDS - mtime[1] < 180 )); then
+      _saver_stale_since=
       _saver_warned=
+      return
+    fi
+    if [[ -z $_saver_stale_since ]]; then
+      _saver_stale_since=$EPOCHSECONDS
       return
     fi
     [[ -n $_saver_warned ]] && return
