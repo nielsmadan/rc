@@ -128,9 +128,11 @@ class StudioCheckoutTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertIn("usage: studio-checkout", result.stderr)
 
-    def test_hands_slimemold_without_a_version_to_studio_tool(self):
-        self.assertIn("or studio-deploy slimemold [<commit>]", self.run_script("claude").stderr)
-        self.assertIn("admin creates them with bin/system-install", self.run_script("slimemold").stderr)
+    def test_hands_slimemold_and_lightbooth_without_a_version_to_studio_tool(self):
+        self.assertIn("or studio-deploy slimemold|lightbooth [<commit>]", self.run_script("claude").stderr)
+        for tool in ("slimemold", "lightbooth"):
+            with self.subTest(tool):
+                self.assertIn("admin creates them with bin/system-install", self.run_script(tool).stderr)
 
     def test_status_lists_the_repos_then_the_tools(self):
         self.run_script("ac")

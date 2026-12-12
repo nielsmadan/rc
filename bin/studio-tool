@@ -4,7 +4,7 @@ set -euo pipefail
 usage() {
   cat <<'EOF'
 usage: studio-tool install <tool> <version>
-       studio-tool install slimemold [<commit>]
+       studio-tool install slimemold|lightbooth [<commit>]
        studio-tool rollback <tool>
        studio-tool restore <tool> <version>
        studio-tool activate <tool> <installed version>
@@ -25,16 +25,20 @@ bin/studio-checkout. Installs an exact release of one of these tools under
   opencode           Anomaly's GitHub release zip
   devin              Cognition's release bundle, by its manifest's sha256
   stagedoor          GitHub release wheel, dependencies locked by its uv.lock
-  lightbooth         GitHub release tarball, checked against SHA256SUMS too
-A slimemold commit (default: the tip of main) is fetched into a cache, built
-with the hatchling pinned in studio/build-requirements.txt and installed as
-main-<12-char sha>, with its dependencies locked by that commit's uv.lock.
+  lightbooth         GitHub release tarball, checked against SHA256SUMS too, or a
+                     commit on its main built from source
+A slimemold or lightbooth commit (default: the tip of main) is fetched into a
+cache and installed as main-<12-char sha>. slimemold's is built with the hatchling
+pinned in studio/build-requirements.txt, its dependencies locked by that commit's
+uv.lock; lightbooth's with node 24, npm ci on that commit's package-lock.json and
+its own npm run build, which makes the release tarball.
 current and previous link to the live and the replaced version; the commands in
 /opt/bin go through current, so a deploy or a rollback is one link switch.
 restore installs a version without switching to it, for a session that still
 uses it. Any command may end with --keep=<version> pins: prune never removes those.
 activate switches to a version that is still installed (an exact version, or
-main-<12-char sha> for slimemold), offline; it fails if that version is gone.
+main-<12-char sha> for slimemold and lightbooth), offline; it fails if that version
+is gone.
 EOF
 }
 
@@ -51,6 +55,7 @@ PI_RECORDS="${STUDIO_TOOL_PI_RECORDS:-$PI_BASE}"
 DROID_BASE="${STUDIO_TOOL_DROID_BASE:-https://downloads.factory.ai/factory-cli/releases}"
 DEVIN_BASE="${STUDIO_TOOL_DEVIN_BASE:-https://static.devin.ai/cli}"
 SLIMEMOLD_REPO="${STUDIO_TOOL_SLIMEMOLD_REPO:-https://github.com/nielsmadan/slimemold.git}"
+LIGHTBOOTH_REPO="${STUDIO_TOOL_LIGHTBOOTH_REPO:-https://github.com/nielsmadan/lightbooth.git}"
 BUILD_REQUIREMENTS="${STUDIO_TOOL_BUILD_REQUIREMENTS:-${BASH_SOURCE[0]%/*}/../studio/build-requirements.txt}"
 PYTHON="${STUDIO_TOOL_PYTHON:-/usr/local/share/mise/installs/python/3.14/bin/python3}"
 NODE_BIN="${STUDIO_TOOL_NODE_BIN:-/usr/local/share/mise/installs/node/24/bin}"
@@ -212,26 +217,39 @@ install_slimemold() {
   install_wheel nielsmadan/slimemold slimemold "$@"
 }
 
-slimemold_cache() { echo "$TOOLS/slimemold/.src.git"; }
+# The tools that also deploy a commit on their main, built from source, and where that main is.
+main_repo() {
+  case "$1" in
+    slimemold) echo "$SLIMEMOLD_REPO" ;;
+    lightbooth) echo "$LIGHTBOOTH_REPO" ;;
+    *) return 1 ;;
+  esac
+}
+
+source_cache() { echo "$TOOLS/$1/.src.git"; }
 
 # The commit <ref> names, refused unless it is on the fetched main.
-slimemold_commit() {
-  local ref="${1:-origin/main}" cache commit
+main_commit() {
+  local tool="$1" ref="${2:-origin/main}" cache commit
   case "$ref" in -*|*..*) die "invalid ref '$ref'" ;; esac
   [[ "$ref" =~ ^[A-Za-z0-9._/-]+$ ]] || die "invalid ref '$ref'"
-  cache="$(slimemold_cache)"
+  cache="$(source_cache "$tool")"
   [ -d "$cache" ] || git init --quiet --bare "$cache"
-  git -C "$cache" fetch --quiet --no-tags "$SLIMEMOLD_REPO" "+refs/heads/main:refs/remotes/origin/main" \
-    || die "could not fetch slimemold's main"
-  commit="$(git -C "$cache" rev-parse --verify --quiet "$ref^{commit}")" || die "no commit '$ref' in slimemold"
+  git -C "$cache" fetch --quiet --no-tags "$(main_repo "$tool")" "+refs/heads/main:refs/remotes/origin/main" \
+    || die "could not fetch $tool's main"
+  commit="$(git -C "$cache" rev-parse --verify --quiet "$ref^{commit}")" || die "no commit '$ref' in $tool"
   git -C "$cache" merge-base --is-ancestor "$commit" refs/remotes/origin/main \
-    || die "$ref ($commit) is not on slimemold's main; only commits on main are deployed"
+    || die "$ref ($commit) is not on $tool's main; only commits on main are deployed"
   echo "$commit"
+}
+
+unpack_commit() {
+  git -C "$(source_cache "$1")" archive --format=tar --prefix=src/ "$2" | tar -xf - -C "$WORK"
 }
 
 install_slimemold_commit() {
   local commit="$1" dir="$2" wheel
-  git -C "$(slimemold_cache)" archive --format=tar --prefix=src/ "$commit" | tar -xf - -C "$WORK"
+  unpack_commit slimemold "$commit"
   "$PYTHON" -I -m venv "$WORK/build"
   "$WORK/build/bin/python" -I -m pip --isolated install --quiet --no-cache-dir --disable-pip-version-check \
     --require-hashes --only-binary=:all: --no-deps -r "$BUILD_REQUIREMENTS"
@@ -246,7 +264,16 @@ install_stagedoor() {
   install_wheel nielsmadan/stagedoor stagedoor "$@"
 }
 
-# A bundled server run by node 24 from mise; the launcher finds node through LIGHTBOOTH_NODE.
+# The release tarball's lightbooth-<version> directory: a bundled server run by node 24
+# from mise, whose launcher finds node through LIGHTBOOTH_NODE.
+unpack_lightbooth() {
+  local tarball="$1" dir="$2" name
+  name="$(basename "$tarball" .tar.gz)"
+  mkdir -p "$dir"
+  tar -xzf "$tarball" -C "$dir" --strip-components 1 "$name" || die "${name}.tar.gz has no $name directory"
+  [ -f "$dir/lib/server.mjs" ] || die "${name}.tar.gz has no lib/server.mjs"
+}
+
 install_lightbooth() {
   local v="$1" dir="$2" asset="lightbooth-$1.tar.gz" sum listed
   fetch "$GITHUB/nielsmadan/lightbooth/releases/download/v$v/SHA256SUMS" "$WORK/SHA256SUMS" ||
@@ -257,9 +284,19 @@ install_lightbooth() {
   [ -n "$sum" ] && [ "$sum" = "$listed" ] || die "SHA256SUMS lists '$listed' for $asset, the release '$sum'"
   fetch "$GITHUB/nielsmadan/lightbooth/releases/download/v$v/$asset" "$WORK/$asset"
   check_sha256 "$sum" "$WORK/$asset"
-  mkdir -p "$dir"
-  tar -xzf "$WORK/$asset" -C "$dir" --strip-components 1 "lightbooth-$v" || die "$asset has no lightbooth-$v directory"
-  [ -f "$dir/lib/server.mjs" ] || die "$asset has no lib/server.mjs"
+  unpack_lightbooth "$WORK/$asset" "$dir"
+}
+
+# CI=1 keeps lefthook from installing git hooks.
+install_lightbooth_commit() {
+  local commit="$1" dir="$2" tarball
+  unpack_commit lightbooth "$commit"
+  (cd "$WORK/src" && export CI=1 PATH="$NODE_BIN:$PATH" &&
+    "$NODE_BIN/npm" ci --no-fund --no-audit --loglevel=error >/dev/null &&
+    "$NODE_BIN/npm" run build >/dev/null) || die "building lightbooth $commit failed"
+  tarball="$(echo "$WORK"/src/dist/lightbooth-*.tar.gz)"
+  [ -f "$tarball" ] || die "building lightbooth $commit made no tarball"
+  unpack_lightbooth "$tarball" "$dir"
 }
 
 install_ringleader() {
@@ -485,8 +522,8 @@ switch_to() {
 materialize() {
   local tool="$1" v="$2" dir installer
   known "$tool"
-  if [ "$tool" = slimemold ] && ! [[ "$v" =~ $VERSION_RE ]]; then
-    installer=install_slimemold_commit
+  if main_repo "$tool" >/dev/null && ! [[ "$v" =~ $VERSION_RE ]]; then
+    installer="install_${tool}_commit"
   else
     [[ "$v" =~ $VERSION_RE ]] || die "'$v' is not an exact version like 1.2.3"
     installer="install_$tool"
@@ -495,8 +532,8 @@ materialize() {
   mkdir -p "$TOOLS/$tool" "$HOME" "$XDG_CACHE_HOME"
   lock "$tool"
   local source="$v"
-  if [ "$installer" = install_slimemold_commit ]; then
-    source="$(slimemold_commit "$v")" || exit 1
+  if [ "$installer" = "install_${tool}_commit" ]; then
+    source="$(main_commit "$tool" "$v")" || exit 1
     v="main-${source:0:12}"
   fi
   dir="$TOOLS/$tool/$v"
@@ -537,8 +574,8 @@ rollback() {
 activate() {
   local tool="$1" v="$2"
   known "$tool"
-  [[ "$v" =~ $VERSION_RE ]] || { [ "$tool" = slimemold ] && [[ "$v" =~ ^main-[0-9a-f]{12}$ ]]; } \
-    || die "'$v' is not an installed version name like 1.2.3 (or main-<12-char sha> for slimemold)"
+  [[ "$v" =~ $VERSION_RE ]] || { main_repo "$tool" >/dev/null && [[ "$v" =~ ^main-[0-9a-f]{12}$ ]]; } \
+    || die "'$v' is not an installed version name like 1.2.3 (or main-<12-char sha> for slimemold and lightbooth)"
   [ -d "$TOOLS/$tool" ] || die "$tool is not deployed"
   lock "$tool"
   [ -f "$(complete_marker "$tool" "$v")" ] || die "$tool $v is not installed"
@@ -573,8 +610,8 @@ trap cleanup EXIT
 case "${1:-}" in
   -h|--help) usage ;;
   install)
-    [ $# -eq 3 ] || { [ $# -eq 2 ] && [ "$2" = slimemold ]; } \
-      || die "usage: studio-deploy <tool> <version> (an exact version), or studio-deploy slimemold [<commit>]"
+    [ $# -eq 3 ] || { [ $# -eq 2 ] && main_repo "$2" >/dev/null; } \
+      || die "usage: studio-deploy <tool> <version> (an exact version), or studio-deploy slimemold|lightbooth [<commit>]"
     install_tool "$2" "${3:-}" ;;
   rollback) [ $# -eq 2 ] || { usage >&2; exit 2; }; rollback "$2" ;;
   restore) [ $# -eq 3 ] || { usage >&2; exit 2; }; restore "$2" "$3" ;;

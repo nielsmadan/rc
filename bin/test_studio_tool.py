@@ -27,9 +27,14 @@ FAKE_CODESIGN = """#!/bin/sh
 [ "$1" = -dv ] && echo "TeamIdentifier=$FAKE_TEAM" >&2
 exit 0
 """
-# npm ci "installs" the pi package the lock names and records how it was called.
+# npm ci "installs" the pi package the lock names and records how it was called;
+# in a lightbooth checkout, npm run build runs its fake-build.sh.
 FAKE_NPM = """#!/bin/sh
-echo "npm $*" >> "$FAKE_LOG"
+echo "npm $* CI=${CI:-}" >> "$FAKE_LOG"
+if [ -f fake-build.sh ]; then
+  [ "$1" = run ] && exec sh fake-build.sh
+  exit 0
+fi
 cp package-lock.json "$FAKE_LOG.lock"
 pkg=node_modules/@earendil-works/pi-coding-agent
 mkdir -p "$pkg/dist"
@@ -90,6 +95,18 @@ name = "slimemold"
 version = "0.0.1"
 dependencies = []
 """
+# Packs a release-shaped lightbooth tarball whose launcher prints the commit's MARK; MARK "broken" fails.
+FAKE_LIGHTBOOTH_BUILD = """set -e
+mark="$(cat MARK)"
+[ "$mark" != broken ]
+stage=dist/lightbooth-0.0.1
+mkdir -p "$stage/bin" "$stage/lib"
+printf '#!/bin/sh\\necho lightbooth %s\\n' "$mark" > "$stage/bin/lightbooth"
+chmod 755 "$stage/bin/lightbooth"
+echo '// server' > "$stage/lib/server.mjs"
+(cd dist && tar -czf lightbooth-0.0.1.tar.gz lightbooth-0.0.1)
+rm -rf "$stage"
+"""
 
 
 def git(*args, cwd):
@@ -126,6 +143,7 @@ class StudioToolTests(unittest.TestCase):
             "STUDIO_TOOL_DROID_BASE": f"file://{self.sources}/factory",
             "STUDIO_TOOL_DEVIN_BASE": f"file://{self.sources}/devin",
             "STUDIO_TOOL_SLIMEMOLD_REPO": str(self.sources / "slimemold.git"),
+            "STUDIO_TOOL_LIGHTBOOTH_REPO": str(self.sources / "lightbooth.git"),
             "STUDIO_TOOL_BUILD_REQUIREMENTS": str(self.sources / "build-requirements.txt"),
             "STUDIO_TOOL_PYTHON": sys.executable,
             "STUDIO_TOOL_NODE_BIN": str(stubs),
@@ -202,12 +220,13 @@ class StudioToolTests(unittest.TestCase):
                 archive.writestr(name, data)
         self.release("anomalyco/opencode", f"v{version}", {"opencode-darwin-arm64.zip": buffer.getvalue()})
 
-    def publish_slimemold_repo(self, marks, side=None):
+    def publish_main(self, tool, files, marks, side=None):
         """Commits one MARK per entry on main, plus an optional commit on another branch; returns the shas."""
-        work = self.sources / "slimemold-work"
+        work = self.sources / f"{tool}-work"
         work.mkdir(parents=True)
         git("init", "--quiet", "-b", "main", cwd=work)
-        (work / "pyproject.toml").write_text(SLIMEMOLD_PYPROJECT)
+        for name, text in files.items():
+            (work / name).write_text(text)
         shas = []
         for mark in marks:
             (work / "MARK").write_text(mark)
@@ -219,7 +238,11 @@ class StudioToolTests(unittest.TestCase):
             (work / "MARK").write_text(side)
             git("commit", "--quiet", "-am", side, cwd=work)
             shas.append(git("rev-parse", "HEAD", cwd=work))
-        git("clone", "--quiet", "--bare", str(work), str(self.sources / "slimemold.git"), cwd=self.sources)
+        git("clone", "--quiet", "--bare", str(work), str(self.sources / f"{tool}.git"), cwd=self.sources)
+        return shas
+
+    def publish_slimemold_repo(self, marks, side=None):
+        shas = self.publish_main("slimemold", {"pyproject.toml": SLIMEMOLD_PYPROJECT}, marks, side)
         buffer = io.BytesIO()
         info = "fakebuild-1.0.dist-info"
         with zipfile.ZipFile(buffer, "w") as wheel:
@@ -234,6 +257,12 @@ class StudioToolTests(unittest.TestCase):
 
     def slimemold_says(self):
         return subprocess.run([str(self.opt / "bin/slimemold")], capture_output=True, text=True).stdout.strip()
+
+    def publish_lightbooth_repo(self, marks, side=None):
+        return self.publish_main("lightbooth", {"fake-build.sh": FAKE_LIGHTBOOTH_BUILD}, marks, side)
+
+    def lightbooth_says(self):
+        return subprocess.run([str(self.opt / "bin/lightbooth")], capture_output=True, text=True).stdout.strip()
 
     def publish_devin(self, version, files=None, manifest_version=None, checksum=None):
         self.env["FAKE_TEAM"] = "83Z2LHX6XW"
@@ -638,6 +667,53 @@ class StudioToolTests(unittest.TestCase):
         self.assertEqual(self.slimemold_says(), "slimemold first")
         self.assertEqual(self.run_tool("status", "slimemold").stdout,
                          f"slimemold: main-{shas[0][:12]} (rollback to main-{shas[1][:12]})\n")
+
+    def test_installs_lightbooth_from_a_commit_on_main_built_with_ci_set(self):
+        shas = self.publish_lightbooth_repo(["first", "second"])
+        result = self.run_tool("install", "lightbooth")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.current("lightbooth"), f"main-{shas[1][:12]}")
+        self.assertEqual(self.lightbooth_says(), "lightbooth second")
+        self.assertEqual((self.opt / "tools/lightbooth/current/lib/server.mjs").read_text(), "// server\n")
+        self.assertEqual(self.log.read_text().splitlines(),
+                         ["npm ci --no-fund --no-audit --loglevel=error CI=1", "npm run build CI=1"])
+        result = self.run_tool("install", "lightbooth", shas[0][:7])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.lightbooth_says(), "lightbooth first")
+
+    def test_refuses_a_lightbooth_commit_that_is_not_on_main(self):
+        shas = self.publish_lightbooth_repo(["first"], side="elsewhere")
+        cache = self.opt / "tools/lightbooth/.src.git"
+        git("init", "--quiet", "--bare", str(cache), cwd=self.opt)
+        git("fetch", "--quiet", str(self.sources / "lightbooth.git"), "side", cwd=cache)
+        result = self.run_tool("install", "lightbooth", shas[1])
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("is not on lightbooth's main", result.stderr)
+        self.assertIsNone(self.current("lightbooth"))
+
+    def test_a_failed_lightbooth_build_keeps_the_running_release(self):
+        self.publish_lightbooth("0.1.0")
+        self.publish_lightbooth_repo(["broken"])
+        self.run_tool("install", "lightbooth", "0.1.0")
+        result = self.run_tool("install", "lightbooth")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("building lightbooth", result.stderr)
+        self.assertEqual(self.current("lightbooth"), "0.1.0")
+        self.assertEqual(sorted(p.name for p in (self.opt / "tools/lightbooth").iterdir()),
+                         [".src.git", "0.1.0", "current", "deploy.log"])
+
+    def test_rolls_back_from_a_lightbooth_commit_to_its_release_and_activates_it_again(self):
+        self.publish_lightbooth("0.1.0")
+        shas = self.publish_lightbooth_repo(["first"])
+        self.run_tool("install", "lightbooth", "0.1.0")
+        self.run_tool("install", "lightbooth")
+        result = self.run_tool("rollback", "lightbooth")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.lightbooth_says(), "lightbooth")
+        result = self.run_tool("activate", "lightbooth", f"main-{shas[0][:12]}")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.run_tool("status", "lightbooth").stdout,
+                         f"lightbooth: main-{shas[0][:12]} (rollback to 0.1.0)\n")
 
     def test_activates_an_installed_release(self):
         for version in ("2.1.0", "2.2.0", "2.3.0"):
