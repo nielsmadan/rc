@@ -57,7 +57,7 @@ class RecordsTests(unittest.TestCase):
         key = b"test key"
         signed = agents.sign_record(record(), key)
         self.assertEqual(agents.verify_record(signed, key, PANE), signed)
-        for changes in ({"cwd": "/Users/someone/rc"}, {"recipe": "clor"}):
+        for changes in ({"cwd": "/Users/someone/rc"}, {"recipe": "claude"}):
             with self.assertRaises(ValueError):
                 agents.verify_record({**signed, **changes}, key)
         with self.assertRaises(ValueError):
@@ -96,7 +96,7 @@ class RecordsTests(unittest.TestCase):
     def test_recipe_must_belong_to_process_ancestor(self):
         launch = {
             "version": 1,
-            "recipe": "clor",
+            "recipe": "claude",
             "token": GENERATION,
             "priorProcesses": [],
             "pid": 10,
@@ -107,7 +107,7 @@ class RecordsTests(unittest.TestCase):
         bound = agents.binding_record(
             row(), launch, record()["original"], PROCESSES, PANE
         )
-        self.assertEqual((bound["recipe"], bound["forceSandbox"]), ("clor", True))
+        self.assertEqual((bound["recipe"], bound["forceSandbox"]), ("claude", True))
         unbound = agents.binding_record(
             row(),
             launch,
@@ -442,7 +442,7 @@ class SaveTests(unittest.IsolatedAsyncioTestCase):
             await self.service.save(second, "test")
         self.assertEqual(second.saved, None)
 
-    def install_launch(self, recipe="clor"):
+    def install_launch(self, recipe="claude"):
         directory = self.service.state / "launches"
         directory.mkdir(exist_ok=True)
         path = directory / (PANE + ".json")
@@ -476,7 +476,7 @@ class SaveTests(unittest.IsolatedAsyncioTestCase):
         saved = json.loads(self.session.variables[agents.RESUME_VAR])
         self.assertEqual(
             (saved["session"], saved["recipe"], saved["cwd"]),
-            (IDENTITY, "clor", "/tmp"),
+            (IDENTITY, "claude", "/tmp"),
         )
         agents.verify_record(saved, self.service.key, PANE)
         self.assertEqual(self.scheduled, ["one"])
@@ -504,7 +504,7 @@ class SaveTests(unittest.IsolatedAsyncioTestCase):
         await self.capture([row()])
         saved = json.loads(self.session.variables[agents.RESUME_VAR])
         self.assertEqual(saved["session"], IDENTITY)
-        self.assertEqual(saved["recipe"], "clor")
+        self.assertEqual(saved["recipe"], "claude")
 
     async def test_unrelated_successful_command_preserves_recovery(self):
         self.install_launch()
@@ -524,7 +524,7 @@ class SaveTests(unittest.IsolatedAsyncioTestCase):
         self.install_launch("claude-raw")
 
         async def changed(_):
-            self.install_launch("clor")
+            self.install_launch("claude")
             return agents.local_bindings([row()]), PROCESSES
 
         with patch.object(self.service, "_presence", changed):
@@ -535,7 +535,7 @@ class SaveTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.scheduled, [])
 
     async def test_old_process_cannot_acquire_new_launch_recipe(self):
-        self.install_launch("clor")
+        self.install_launch("claude")
         path = self.service.state / "launches" / (PANE + ".json")
         launch = json.loads(path.read_text())
         path.write_text(json.dumps({**launch, "priorProcesses": ["30:" + STARTED]}))
@@ -546,7 +546,7 @@ class SaveTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_stale_process_is_not_captured_into_an_empty_pane(self):
         self.session.variables = {}
-        self.install_launch("clor")
+        self.install_launch("claude")
         path = self.service.state / "launches" / (PANE + ".json")
         launch = json.loads(path.read_text())
         path.write_text(json.dumps({**launch, "priorProcesses": ["30:" + STARTED]}))
@@ -782,7 +782,7 @@ class SaveTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_unsigned_terminal_record_is_not_promoted(self):
-        self.session.variables[agents.RESUME_VAR] = json.dumps(record(recipe="clor"))
+        self.session.variables[agents.RESUME_VAR] = json.dumps(record(recipe="claude"))
         self.install_launch()
         await self.capture([row()])
         self.assertEqual(self.scheduled, [])

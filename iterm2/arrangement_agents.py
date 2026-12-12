@@ -19,7 +19,6 @@ RESUME_ATTEMPTED_VAR = "user.rcAgentResumeAttempted"
 RECIPES = {
     "claude": "claude",
     "claude-raw": "claude",
-    "clor": "claude",
     "codex": "codex",
     "codex-raw": "codex",
 }
