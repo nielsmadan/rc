@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>KeepAlive</key>
+	<true/>
+	<key>Label</key>
+	<string>com.nielsmadan.callboard-federation</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/bin/env</string>
+		<string>-i</string>
+		<string>HOME=/Users/nielsmadan</string>
+		<string>PATH=/usr/local/libexec/callboard-federation:/usr/bin:/bin</string>
+		<string>/usr/local/libexec/callboard-federation/callboard</string>
+		<string>federation</string>
+		<string>worker</string>
+		<string>--config</string>
+		<string>/Users/nielsmadan/.config/callboard/config.toml</string>
+		<string>--store</string>
+		<string>/Users/nielsmadan/.local/share/callboard/callboard.sqlite</string>
+		<string>--bellhop</string>
+		<string>/usr/local/libexec/callboard-federation/bellhop</string>
+		<string>--syslog</string>
+	</array>
+	<key>ThrottleInterval</key>
+	<integer>5</integer>
+	<key>Umask</key>
+	<integer>63</integer>
+	<key>WorkingDirectory</key>
+	<string>/</string>
+</dict>
+</plist>
