@@ -7,6 +7,7 @@ usage: studio-deploy <repo> [<ref>]
        studio-deploy <tool> <version>
        studio-deploy slimemold [<commit>]
        studio-deploy --rollback <repo|tool>
+       studio-deploy --restore <tool> <version>
        studio-deploy --status [<repo|tool>...]
 
 Deploys rc or ac, or an exact release of loadout, pratfall, bellhop, callboard,
@@ -25,6 +26,9 @@ slimemold also deploys from a commit on its main (default: the tip), built
 from source, so a merged change needs no release.
 --rollback goes back to the commit or version the last deploy replaced, and
 re-renders.
+--restore installs a tool version without switching to it, for sessions that still
+use it. Tool deploys pass the versions this user's processes use as pins, so they
+are never pruned.
 EOF
 }
 
@@ -46,6 +50,13 @@ AGENT_FILES=(
   "com.nielsmadan.stagedoor-relay launchd/com.nielsmadan.stagedoor-relay.plist bin/fleet-service"
   "com.nielsmadan.fleet-state-sync launchd/com.nielsmadan.fleet-state-sync.plist bin/fleet-service bin/fleet-state-sync"
 )
+
+# Tool versions that this user's running processes still use, as --keep pins.
+pinned_versions() {
+  local tool
+  case "$1" in --rollback|--restore) tool="$2" ;; --*) return 0 ;; *) tool="$1" ;; esac
+  ps -axww -o command= 2>/dev/null | grep -oE "$ROOT/tools/$tool/[A-Za-z0-9._-]+" | sed 's#.*/#--keep=#' | sort -u
+}
 
 head_of() { git -c safe.directory="$ROOT/$1" -C "$ROOT/$1" rev-parse --verify --quiet HEAD 2>/dev/null; }
 
@@ -93,6 +104,7 @@ main() {
     -h|--help) usage; return 0 ;;
     --status) ;;
     --rollback) [ $# -eq 2 ] || { usage >&2; return 2; }; repo="$2" ;;
+    --restore) [ $# -eq 3 ] || { usage >&2; return 2; } ;;
     ""|-*) usage >&2; return 2 ;;
     *) [ $# -le 2 ] || { usage >&2; return 2; }; repo="$1" ;;
   esac
@@ -101,7 +113,7 @@ main() {
     return 2
   fi
   [ -n "${repo:-}" ] && before="$(head_of "$repo")"
-  sudo -n -u deploy "$ROOT/rc/bin/studio-checkout" "$@" || return
+  sudo -n -u deploy "$ROOT/rc/bin/studio-checkout" "$@" $(pinned_versions "$@") || return
   [ -n "${repo:-}" ] || return 0
   rebuild "$repo" "${before:-}"
 }

@@ -115,6 +115,19 @@ class StudioCheckoutTests(unittest.TestCase):
         self.assertIn("'latest' is not an exact version", self.run_script("claude", "latest").stderr)
         self.assertIn("claude is not deployed", self.run_script("--rollback", "claude").stderr)
 
+    def test_hands_restores_and_pins_to_studio_tool(self):
+        self.assertIn("admin creates them with bin/system-install",
+                      self.run_script("--restore", "slimemold", "abc1234").stderr)
+        self.assertIn("'latest' is not an exact version",
+                      self.run_script("claude", "latest", "--keep=2.1.0").stderr)
+
+    def test_refuses_a_malformed_pin_or_restoring_a_repo(self):
+        for args in (("claude", "2.1.0", "--keep=../x"), ("--restore", "ac", "abc1234")):
+            with self.subTest(args=args):
+                result = self.run_script(*args)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("usage: studio-checkout", result.stderr)
+
     def test_hands_slimemold_without_a_version_to_studio_tool(self):
         self.assertIn("or studio-deploy slimemold [<commit>]", self.run_script("claude").stderr)
         self.assertIn("admin creates them with bin/system-install", self.run_script("slimemold").stderr)

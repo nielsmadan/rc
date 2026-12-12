@@ -6,6 +6,7 @@ usage() {
 usage: studio-tool install <tool> <version>
        studio-tool install slimemold [<commit>]
        studio-tool rollback <tool>
+       studio-tool restore <tool> <version>
        studio-tool activate <tool> <installed version>
        studio-tool status [<tool>...]
 
@@ -30,6 +31,8 @@ with the hatchling pinned in studio/build-requirements.txt and installed as
 main-<12-char sha>, with its dependencies locked by that commit's uv.lock.
 current and previous link to the live and the replaced version; the commands in
 /opt/bin go through current, so a deploy or a rollback is one link switch.
+restore installs a version without switching to it, for a session that still
+uses it. Any command may end with --keep=<version> pins: prune never removes those.
 activate switches to a version that is still installed (an exact version, or
 main-<12-char sha> for slimemold), offline; it fails if that version is gone.
 EOF
@@ -453,7 +456,7 @@ prune() {
   for v in $(ls -t "$dir"); do
     case "$v" in current|previous|"$current"|"$previous"|deploy.log) continue ;; esac
     [ -d "$dir/$v" ] || continue
-    case "$live" in *" $v "*) continue ;; esac
+    case "$live $PINNED " in *" $v "*) continue ;; esac
     if [ "$kept" -lt "$KEEP" ] && [ -f "$(complete_marker "$tool" "$v")" ]; then
       kept=$((kept + 1))
     else
@@ -478,7 +481,8 @@ switch_to() {
   echo "$tool now at $v (was ${was:-nothing})"
 }
 
-install_tool() {
+# Installs a version if it is missing and sets INSTALLED to its directory name.
+materialize() {
   local tool="$1" v="$2" dir installer
   known "$tool"
   if [ "$tool" = slimemold ] && ! [[ "$v" =~ $VERSION_RE ]]; then
@@ -505,7 +509,19 @@ install_tool() {
     touch "$(complete_marker "$tool" "$v")"
     PARTIAL=""
   fi
-  switch_to "$tool" "$v"
+  INSTALLED="$v"
+}
+
+install_tool() {
+  materialize "$1" "$2"
+  switch_to "$1" "$INSTALLED"
+}
+
+restore() {
+  local current
+  materialize "$1" "$2"
+  current="$(readlink "$TOOLS/$1/current" 2>/dev/null || true)"
+  echo "$1 $INSTALLED restored (current stays ${current:-nothing})"
 }
 
 rollback() {
@@ -543,6 +559,16 @@ status() {
   done
 }
 
+PINNED=""
+args=()
+for arg in "$@"; do
+  case "$arg" in
+    --keep=*) PINNED="$PINNED ${arg#--keep=}" ;;
+    *) args+=("$arg") ;;
+  esac
+done
+set -- "${args[@]+"${args[@]}"}"
+
 trap cleanup EXIT
 case "${1:-}" in
   -h|--help) usage ;;
@@ -551,6 +577,7 @@ case "${1:-}" in
       || die "usage: studio-deploy <tool> <version> (an exact version), or studio-deploy slimemold [<commit>]"
     install_tool "$2" "${3:-}" ;;
   rollback) [ $# -eq 2 ] || { usage >&2; exit 2; }; rollback "$2" ;;
+  restore) [ $# -eq 3 ] || { usage >&2; exit 2; }; restore "$2" "$3" ;;
   activate) [ $# -eq 3 ] || { usage >&2; exit 2; }; activate "$2" "$3" ;;
   status) shift; if [ $# -gt 0 ]; then status "$@"; else status $TOOL_NAMES; fi ;;
   *) usage >&2; exit 2 ;;

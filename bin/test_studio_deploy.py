@@ -95,6 +95,18 @@ class StudioDeployTests(unittest.TestCase):
             "hooklinesinker install --consumer juggler --sink http://127.0.0.1:7483/hook",
         ])
 
+    def test_a_tool_deploy_pins_the_versions_running_sessions_use(self):
+        ps = Path(self.temp.name) / "stubs/ps"
+        ps.write_text(f"""#!/bin/sh
+echo "{self.opt}/tools/slimemold/main-0123456789ab/bin/python -I -m slimemold.claude_host"
+echo "pi -e {self.opt}/tools/slimemold/main-ba9876543210/lib/python3.14/site-packages/slimemold/adapters/pi.ts"
+echo "{self.opt}/tools/claude/2.1.0/bin/claude"
+""")
+        ps.chmod(0o755)
+        result, calls = self.run_script("slimemold", "abc1234")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls[1], "studio-checkout slimemold abc1234 --keep=main-0123456789ab --keep=main-ba9876543210")
+
     def test_a_harness_deploy_renders_nothing(self):
         result, calls = self.run_script("claude", "2.1.319")
         self.assertEqual(result.returncode, 0, result.stderr)

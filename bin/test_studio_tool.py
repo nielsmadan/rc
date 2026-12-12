@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import shutil
 import os
 from pathlib import Path
 import subprocess
@@ -664,6 +665,29 @@ class StudioToolTests(unittest.TestCase):
                 self.assertIn("is not an installed version name", result.stderr)
         result = self.run_tool("activate", "claude", "main-0123456789ab")
         self.assertIn("is not an installed version name", result.stderr)
+
+    def test_restores_a_pruned_slimemold_commit_without_switching(self):
+        shas = self.publish_slimemold_repo(["first", "second"])
+        self.run_tool("install", "slimemold", shas[0][:7])
+        self.run_tool("install", "slimemold", shas[1][:7])
+        shutil.rmtree(self.opt / f"tools/slimemold/main-{shas[0][:12]}")
+        result = self.run_tool("restore", "slimemold", shas[0][:7])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"main-{shas[0][:12]} restored (current stays main-{shas[1][:12]})", result.stdout)
+        self.assertEqual(self.current("slimemold"), f"main-{shas[1][:12]}")
+        self.assertTrue((self.opt / f"tools/slimemold/main-{shas[0][:12]}/bin/slimemold").exists())
+        self.assertEqual(self.slimemold_says(), "slimemold second")
+
+    def test_never_prunes_a_pinned_version(self):
+        for version in ("2.1.0", "2.2.0", "2.3.0"):
+            self.publish_claude(version)
+            self.run_tool("install", "claude", version)
+        self.age_deploy_log("claude", 3)
+        self.publish_claude("2.4.0")
+        result = self.run_tool("install", "claude", "2.4.0", "--keep=2.1.0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sorted(p.name for p in (self.opt / "tools/claude").iterdir()),
+                         ["2.1.0", "2.2.0", "2.3.0", "2.4.0", "current", "deploy.log", "previous"])
 
     def test_status_lists_every_tool(self):
         self.assertEqual(self.run_tool("status").stdout.splitlines(), [

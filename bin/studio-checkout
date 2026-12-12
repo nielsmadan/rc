@@ -6,6 +6,7 @@ usage() {
 usage: studio-checkout <repo> [<ref>]
        studio-checkout <tool> <version>
        studio-checkout --rollback <repo|tool>
+       studio-checkout --restore <tool> <version>
        studio-checkout --status [<repo|tool>...]
 
 The deploy user's half of bin/studio-deploy: puts a pinned checkout of <repo>
@@ -123,11 +124,26 @@ status() {
   done
 }
 
+# Versions running sessions still use; studio-tool never prunes them.
+pins=()
+args=()
+for arg in "$@"; do
+  case "$arg" in
+    --keep=*) [[ "$arg" =~ ^--keep=[A-Za-z0-9._-]+$ ]] || { usage >&2; exit 2; }; pins+=("$arg") ;;
+    *) args+=("$arg") ;;
+  esac
+done
+set -- "${args[@]+"${args[@]}"}"
+
 case "${1:-}" in
   -h|--help) usage ;;
   --rollback)
     [ $# -eq 2 ] || { usage >&2; exit 2; }
-    if is_repo "$2"; then rollback "$2"; else exec "$TOOL" rollback "$2"; fi
+    if is_repo "$2"; then rollback "$2"; else exec "$TOOL" rollback "$2" "${pins[@]+"${pins[@]}"}"; fi
+    ;;
+  --restore)
+    [ $# -eq 3 ] && ! is_repo "$2" || { usage >&2; exit 2; }
+    exec "$TOOL" restore "$2" "$3"
     ;;
   --status)
     shift
@@ -136,6 +152,6 @@ case "${1:-}" in
   ""|-*) usage >&2; exit 2 ;;
   *)
     [ $# -le 2 ] || { usage >&2; exit 2; }
-    if is_repo "$1"; then deploy "$@"; else exec "$TOOL" install "$@"; fi
+    if is_repo "$1"; then deploy "$@"; else exec "$TOOL" install "$@" "${pins[@]+"${pins[@]}"}"; fi
     ;;
 esac
