@@ -45,7 +45,7 @@ class SystemUpgradeTests(unittest.TestCase):
         self.log = root / "log"
         stubs = root / "stubs"
         stubs.mkdir()
-        for name in ("brew", "mise", "tmutil", "diskutil"):
+        for name in ("brew", "mise", "tmutil", "diskutil", "chmod"):
             (stubs / name).write_text(STUB)
             (stubs / name).chmod(0o755)
         self.env = {
@@ -79,6 +79,7 @@ class SystemUpgradeTests(unittest.TestCase):
             "brew upgrade --cask --greedy --yes",
             "mise upgrade --global --no-prune --minimum-release-age 3d -x node -x npm:agent-browser",
             "mise reshim --system",
+            "chmod -R go-w /sys/mise/installs",
         ])
         self.assertTrue(self.state.joinpath("last-run").read_text().strip().endswith(" ok"))
         self.assertEqual(self.state.joinpath("last-success").read_text(), self.state.joinpath("last-run").read_text())
@@ -99,12 +100,12 @@ class SystemUpgradeTests(unittest.TestCase):
         self.assertIn("latest: none found", self.read_log())
         self.assertIn("skipped: no recent backup", self.state.joinpath("last-run").read_text())
 
-    def test_a_failed_mise_upgrade_still_reshims_and_is_recorded(self):
+    def test_a_failed_mise_upgrade_still_reshims_locks_the_installs_and_is_recorded(self):
         self.state.joinpath("last-success").write_text("earlier ok\n")
         self.env["STUB_FAIL"] = "--no-prune"
         result, changes = self.run_script()
         self.assertEqual(result.returncode, 1)
-        self.assertEqual(changes[-1], "mise reshim --system")
+        self.assertEqual(changes[-2:], ["mise reshim --system", "chmod -R go-w /sys/mise/installs"])
         self.assertIn("failed: env MISE_DATA_DIR=/sys/mise", self.state.joinpath("last-run").read_text())
         self.assertEqual(self.state.joinpath("last-success").read_text(), "earlier ok\n")
 

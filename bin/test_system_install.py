@@ -111,6 +111,13 @@ class SystemInstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"+ chmod 755 {native}", result.stdout)
 
+    def test_check_removes_group_write_from_the_system_mise_installs(self):
+        result, _ = self.run_script("--check", "--profile", "studio")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        install = result.stdout.index("mise install --system")
+        locked = result.stdout.index(f"+ chmod -R go-w {self.mise}/installs")
+        self.assertLess(install, locked)
+
     def test_check_skips_a_system_mise_dir_admin_owns(self):
         (self.mise / "installs").mkdir(parents=True)
         result, _ = self.run_script("--check", "--profile", "studio")

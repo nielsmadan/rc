@@ -137,6 +137,8 @@ cd / || exit 1
 step 3600 env "${mise_env[@]}" mise upgrade --global --no-prune --minimum-release-age "$RELEASE_AGE" "${excludes[@]}"
 # The shims follow whatever mise installed, even after a failed upgrade.
 step 300 env "${mise_env[@]}" mise reshim --system
+# Some installs unpack group-writable as admin:staff, and the shared user is in staff.
+step 600 chmod -R go-w "$SYSTEM_MISE_DIR/installs"
 
 if [ "${#FAILURES[@]}" -gt 0 ]; then
   log "system-upgrade: failed: ${FAILURES[*]}"

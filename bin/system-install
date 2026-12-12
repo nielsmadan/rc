@@ -347,6 +347,8 @@ if command -v mise >/dev/null 2>&1 || [ "$CHECK" = 1 ]; then
   for native in "$SYSTEM_MISE_DIR"/installs/npm-agent-browser/*/node_modules/.mise/agent-browser@*/node_modules/agent-browser/bin/agent-browser-darwin-*; do
     [ -f "$native" ] && [ ! -x "$native" ] && run chmod 755 "$native"
   done
+  # Some installs unpack group-writable as admin:staff, and the shared user is in staff.
+  run chmod -R go-w "$SYSTEM_MISE_DIR/installs"
 else
   echo "FAILED: mise is not on PATH after brew bundle" >&2
   FAILURES+=("mise not on PATH")
