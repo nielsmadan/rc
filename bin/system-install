@@ -25,6 +25,7 @@ PF_HELPER=/usr/local/libexec/studio-pf
 PF_RULES=/etc/pf.anchors/com.nielsmadan.studio-isolation
 PF_LABEL=com.nielsmadan.studio-pf
 PF_PLIST="/Library/LaunchDaemons/$PF_LABEL.plist"
+FEDERATION_WRAPPERS=/usr/local/libexec/callboard-federation
 # Admin's CARGO_HOME holds the rustup proxies every user runs (see mise/studio.toml).
 # mise never needs sudo, since admin owns SYSTEM_MISE_DIR.
 MISE_SYSTEM_ENV=(MISE_CARGO_HOME="$SYSTEM_MISE_DIR/cargo" MISE_SYSTEM_PACKAGES_SUDO=false)
@@ -322,6 +323,9 @@ ensure_system_mise_dir
 ensure_upgrade_state_dir
 sudo_install "$DEPLOYED_RC/bin/studio-load-agent" "$LOAD_AGENT_HELPER" 755
 sudo_install "$DEPLOYED_RC/studio/sshd-terminal-env.conf" "$SSHD_TERMINAL_ENV" 644
+for tool in callboard bellhop; do
+  sudo_install "$DEPLOYED_RC/studio/callboard-federation/$tool" "$FEDERATION_WRAPPERS/$tool" 755
+done
 require "brew bundle"
 
 # Shared with system-upgrade, so the weekly run never overlaps this one; holding it

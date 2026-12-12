@@ -139,6 +139,16 @@ class SystemInstallTests(unittest.TestCase):
             result.stdout,
         )
 
+    def test_check_installs_root_owned_callboard_federation_wrappers(self):
+        result, _ = self.run_script("--check", "--profile", "studio")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for tool in ("callboard", "bellhop"):
+            self.assertIn(
+                f"+ sudo install -o root -g wheel -m 755 {self.opt}/rc/studio/callboard-federation/{tool} "
+                f"/usr/local/libexec/callboard-federation/{tool}",
+                result.stdout,
+            )
+
     def test_check_installs_and_loads_the_weekly_upgrade_daemon(self):
         result, _ = self.run_script("--check", "--profile", "studio")
         self.assertEqual(result.returncode, 0, result.stderr)
