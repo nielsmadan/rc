@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tarfile
+import time
 import tempfile
 import unittest
 import zipfile
@@ -326,12 +327,28 @@ class StudioToolTests(unittest.TestCase):
         self.assertEqual((self.opt / "bin/claude").read_bytes(), b"2.1.0")
         self.assertEqual(self.run_tool("status", "claude").stdout, "claude: 2.1.0 (rollback to 2.2.0)\n")
 
-    def test_keeps_three_versions(self):
-        for version in ("2.1.0", "2.2.0", "2.3.0", "2.4.0"):
+    def age_deploy_log(self, tool, days):
+        log = self.opt / f"tools/{tool}/deploy.log"
+        old = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - days * 86400))
+        log.write_text("".join(old + line[20:] + "\n" for line in log.read_text().splitlines()))
+
+    def test_keeps_three_versions_once_the_older_ones_are_no_longer_live(self):
+        for version in ("2.1.0", "2.2.0", "2.3.0"):
+            self.publish_claude(version)
+            self.assertEqual(self.run_tool("install", "claude", version).returncode, 0)
+        self.age_deploy_log("claude", 3)
+        self.publish_claude("2.4.0")
+        self.assertEqual(self.run_tool("install", "claude", "2.4.0").returncode, 0)
+        self.assertEqual(sorted(p.name for p in (self.opt / "tools/claude").iterdir()),
+                         ["2.2.0", "2.3.0", "2.4.0", "current", "deploy.log", "previous"])
+
+    def test_keeps_every_version_live_in_the_last_two_days(self):
+        versions = ("2.1.0", "2.2.0", "2.3.0", "2.4.0", "2.5.0")
+        for version in versions:
             self.publish_claude(version)
             self.assertEqual(self.run_tool("install", "claude", version).returncode, 0)
         self.assertEqual(sorted(p.name for p in (self.opt / "tools/claude").iterdir()),
-                         ["2.2.0", "2.3.0", "2.4.0", "current", "deploy.log", "previous"])
+                         [*versions, "current", "deploy.log", "previous"])
 
     def test_redeploying_an_installed_version_downloads_nothing(self):
         for version in ("2.1.0", "2.2.0"):

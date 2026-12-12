@@ -66,6 +66,7 @@ DEVIN_TEAM=83Z2LHX6XW
 PI_PACKAGE=@earendil-works/pi-coding-agent
 VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$'
 KEEP=3
+LIVE_HOURS=48
 
 # macOS sudo keeps the caller's HOME, which the agents can edit.
 export HOME="$TOOLS/.home"
@@ -433,16 +434,26 @@ relink() {
   mv -fh "$link.new.$$" "$link"
 }
 
-# Keeps current, previous and the newest others, up to KEEP versions in all.
+# Versions live within the last LIVE_HOURS: sessions keep the version they started with.
+recently_live() {
+  local log="$1" since
+  [ -f "$log" ] || return 0
+  since="$(date -u -v-"${LIVE_HOURS}"H +%FT%TZ)"
+  awk -v since="$since" '$1 >= since && $5 == "->" { print $4 }' "$log"
+}
+
+# Keeps current, previous, anything live within LIVE_HOURS and the newest others, up to KEEP.
 prune() {
-  local tool="$1" dir="$TOOLS/$1" current previous kept=0 v
+  local tool="$1" dir="$TOOLS/$1" current previous kept=0 v live
   current="$(readlink "$dir/current" 2>/dev/null || true)"
   previous="$(readlink "$dir/previous" 2>/dev/null || true)"
+  live=" $(recently_live "$dir/deploy.log" | tr '\n' ' ') "
   [ -n "$current" ] && kept=$((kept + 1))
   [ -n "$previous" ] && kept=$((kept + 1))
   for v in $(ls -t "$dir"); do
     case "$v" in current|previous|"$current"|"$previous"|deploy.log) continue ;; esac
     [ -d "$dir/$v" ] || continue
+    case "$live" in *" $v "*) continue ;; esac
     if [ "$kept" -lt "$KEEP" ] && [ -f "$(complete_marker "$tool" "$v")" ]; then
       kept=$((kept + 1))
     else
