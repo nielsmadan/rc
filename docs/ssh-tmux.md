@@ -39,7 +39,7 @@ Gotchas:
 
 `tmux/tmux.conf` (symlinked to `~/.tmux.conf` by `install.sh`'s `link tmux tmux/tmux.conf`) is small but no longer minimal, because plain tmux means tmux owns the panes. Load-bearing: `default-terminal tmux-256color` + `terminal-overrides …:Tc` stop tmux stripping truecolor (matters for nvim/harlequin colors); `mouse on` makes the wheel scroll history; `set-clipboard on` + `terminal-features …:clipboard` send copies through OSC 52 so they reach the local clipboard; `base-index 1` + `renumber-windows on` keep window numbers lined up with `⌘1`–`⌘9`; the `%`/`"`/`c` rebindings add `-c "#{pane_current_path}"` so splits and new windows inherit the pane's directory; `h/j/k/l` become `select-pane` (this costs the default `l` = `last-window`). Also kept: `history-limit 50000` and the `update-environment` env-passthrough line.
 
-Forwarded ssh-agent sockets go stale inside long-lived tmux; `.zshrc`'s `refresh_ssh_auth_sock` precmd hook repairs that (see the Zsh section).
+Forwarded ssh-agent sockets go stale inside long-lived tmux; `.zshrc`'s `refresh_ssh_auth_sock` precmd hook repairs that (see the Zsh section). The hook only reaches shells at a prompt, not an agent that has been running in a pane since before the reconnect. On the Studio, `zsh/studio.zshenv` covers those: a terminal login over ssh (`SSH_TTY` set, outside tmux, live socket) points `~/.local/state/ssh-agent/current` at its socket and exports that fixed path, so tmux and everything started in it hold a path that the next login repairs. A command without a terminal (`ssh studio <cmd>`) never moves the link, since its socket is gone when it returns. Sessions started before this change keep their old path until they restart.
 
 ## Approaches tried
 
