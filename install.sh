@@ -406,6 +406,45 @@ if [ "$MACHINE_PROFILE" = studio ]; then
     is_skipped "$service-agent" || load_agent "com.nielsmadan.$service" "$service_plist"
   done
 fi
+# The MacBook's end of callboard's federation with the Studio, on a machine whose callboard
+# config names the Studio as a peer: the reverse tunnel the Studio delivers through, and the
+# worker. The keys, the config and the screening key's sops file stay per-machine.
+FEDERATES_WITH_STUDIO=0
+if [ -z "$MACHINE_PROFILE" ] && grep -qx '\[federation\.peers\.studio\]' "$HOME/.config/callboard/config.toml" 2>/dev/null; then
+  FEDERATES_WITH_STUDIO=1
+  TUNNEL_PLIST="$HOME/Library/LaunchAgents/com.nielsmadan.callboard-tunnel.plist"
+  FEDERATION_PLIST="$HOME/Library/LaunchAgents/com.nielsmadan.callboard-federation.plist"
+  link callboard-tunnel-agent launchd/com.nielsmadan.callboard-tunnel.plist "$TUNNEL_PLIST"
+  link callboard-federation-agent launchd/com.nielsmadan.callboard-federation.macbook.plist "$FEDERATION_PLIST"
+  is_skipped callboard-tunnel-agent || load_agent com.nielsmadan.callboard-tunnel "$TUNNEL_PLIST"
+  is_skipped callboard-federation-agent || load_agent com.nielsmadan.callboard-federation "$FEDERATION_PLIST"
+fi
+# The other machine's federation keys in ~/.ssh/authorized_keys, each held to a forced command.
+AUTHORIZED_KEYS_SOURCE=""
+if [ "$MACHINE_PROFILE" = studio ]; then
+  AUTHORIZED_KEYS_SOURCE=callboard/authorized_keys.studio
+elif [ "$FEDERATES_WITH_STUDIO" = 1 ]; then
+  AUTHORIZED_KEYS_SOURCE=callboard/authorized_keys.macbook
+fi
+if [ -n "$AUTHORIZED_KEYS_SOURCE" ]; then
+  seen_key authorized-keys
+  if is_skipped authorized-keys; then
+    say "skip ~/.ssh/authorized_keys (authorized-keys in $(skip_source authorized-keys))"
+  else
+    keys_status=0
+    "$DOTFILES_DIR/bin/sync-authorized-keys" --check "$DOTFILES_DIR/$AUTHORIZED_KEYS_SOURCE" >/dev/null || keys_status=$?
+    case "$keys_status" in
+      0) say "skip ~/.ssh/authorized_keys (callboard keys up to date)" ;;
+      1)
+        if pending "update the callboard keys in ~/.ssh/authorized_keys from $AUTHORIZED_KEYS_SOURCE"; then
+          "$DOTFILES_DIR/bin/sync-authorized-keys" "$DOTFILES_DIR/$AUTHORIZED_KEYS_SOURCE" ||
+            echo "warn: could not update ~/.ssh/authorized_keys from $AUTHORIZED_KEYS_SOURCE"
+        fi
+        ;;
+      *) echo "warn: could not check ~/.ssh/authorized_keys against $AUTHORIZED_KEYS_SOURCE" ;;
+    esac
+  fi
+fi
 # SaveWindowArrangement.py runs as an AutoLaunch daemon (auto-saves window
 # arrangements + registers the Cmd+S RPC). Drop the pre-daemon manual-script
 # symlink from the plain Scripts dir if a prior install left one there.

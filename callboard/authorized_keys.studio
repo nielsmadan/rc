@@ -1,0 +1,4 @@
+# The MacBook's callboard federation keys in the Studio's ~/.ssh/authorized_keys: its receive
+# command and its reverse tunnel. install.sh keeps them in place (bin/sync-authorized-keys).
+restrict,command="exec /usr/bin/env -i PATH=/usr/bin:/bin SSH_ORIGINAL_COMMAND=\"${SSH_ORIGINAL_COMMAND-}\" /usr/local/libexec/callboard-federation/callboard federation receive mbp --config /Users/nielsmadan/.config/callboard/config.toml --store /Users/nielsmadan/.local/share/callboard/callboard.sqlite" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB8+QczsSoD0pR6UCwzuHo0A3PJbmhwm+7BiJHFj9m2c callboard-mbp
+restrict,port-forwarding,permitlisten="127.0.0.1:2201",permitopen="127.0.0.1:2201",command="/usr/bin/true" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEa6NYps0j4ifLXo96/jyevWYMp4kdloJdVWA9u7wWbL callboard tunnel mbp->studio

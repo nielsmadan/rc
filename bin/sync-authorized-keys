@@ -1,0 +1,106 @@
+#!/bin/bash
+# Puts each line of a managed file into authorized_keys, replacing the line with the
+# same key comment and leaving every other line alone.
+set -eo pipefail
+
+usage() {
+  echo "usage: sync-authorized-keys [--check] <managed-file> [<authorized_keys>]" >&2
+  exit 2
+}
+
+CHECK=0
+if [ "${1:-}" = --check ]; then
+  CHECK=1
+  shift
+fi
+[ $# -ge 1 ] && [ $# -le 2 ] || usage
+MANAGED="$1"
+TARGET="${2:-$HOME/.ssh/authorized_keys}"
+
+KEY_RE='(^|[[:space:]])(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)[[:space:]]+[A-Za-z0-9+/=]+[[:space:]]+(.+)$'
+
+comment_of() {
+  if [[ $1 =~ $KEY_RE ]]; then
+    printf '%s' "${BASH_REMATCH[4]}"
+  fi
+}
+
+fail() {
+  echo "sync-authorized-keys: $1" >&2
+  exit 2
+}
+
+read_lines() {
+  local content
+  content="$(cat -- "$1")" || fail "cannot read $1"
+  printf '%s' "$content"
+}
+
+MANAGED_TEXT="$(read_lines "$MANAGED")" || exit 2
+MLINES=()
+MCOMMENTS=()
+while IFS= read -r line; do
+  case "$line" in ''|'#'*) continue ;; esac
+  comment="$(comment_of "$line")"
+  [ -n "$comment" ] || fail "$MANAGED: a line has no key comment"
+  for seen in ${MCOMMENTS[@]+"${MCOMMENTS[@]}"}; do
+    [ "$seen" != "$comment" ] || fail "$MANAGED: two lines have the comment '$comment'"
+  done
+  MLINES+=("$line")
+  MCOMMENTS+=("$comment")
+done <<<"$MANAGED_TEXT"
+[ ${#MLINES[@]} -gt 0 ] || fail "$MANAGED has no keys"
+
+EXISTING=""
+if [ -e "$TARGET" ]; then
+  EXISTING="$(read_lines "$TARGET")" || exit 2
+fi
+
+PLACED=()
+OUT=()
+CHANGES=()
+if [ -n "$EXISTING" ]; then
+  while IFS= read -r line; do
+    comment="$(comment_of "$line")"
+    match=-1
+    if [ -n "$comment" ]; then
+      for i in "${!MCOMMENTS[@]}"; do
+        [ "${MCOMMENTS[$i]}" = "$comment" ] && { match=$i; break; }
+      done
+    fi
+    if [ "$match" -lt 0 ]; then
+      OUT+=("$line")
+    elif [ "${PLACED[$match]:-0}" = 1 ]; then
+      CHANGES+=("remove a second '$comment' line")
+    else
+      PLACED[$match]=1
+      OUT+=("${MLINES[$match]}")
+      [ "$line" = "${MLINES[$match]}" ] || CHANGES+=("replace '$comment'")
+    fi
+  done <<<"$EXISTING"
+fi
+for i in "${!MLINES[@]}"; do
+  [ "${PLACED[$i]:-0}" = 1 ] && continue
+  OUT+=("${MLINES[$i]}")
+  CHANGES+=("add '${MCOMMENTS[$i]}'")
+done
+
+[ ${#CHANGES[@]} -gt 0 ] || exit 0
+if [ "$CHECK" = 1 ]; then
+  for change in "${CHANGES[@]}"; do echo "would $change in $TARGET"; done
+  exit 1
+fi
+
+dir="$(dirname "$TARGET")"
+if [ ! -d "$dir" ]; then
+  mkdir -p "$dir"
+  chmod 700 "$dir"
+fi
+tmp="$(mktemp "$TARGET.XXXXXX")"
+trap 'rm -f "$tmp"' EXIT
+printf '%s\n' "${OUT[@]}" > "$tmp"
+chmod 600 "$tmp"
+[ ! -e "$TARGET" ] || cp -p "$TARGET" "$TARGET.bak"
+mv "$tmp" "$TARGET"
+trap - EXIT
+for change in "${CHANGES[@]}"; do echo "$TARGET: $change"; done
