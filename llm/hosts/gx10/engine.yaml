@@ -31,12 +31,11 @@ services:
       - --kv-cache-dtype=fp8
       - --gpu-memory-utilization=0.8
       - --max-model-len=262144
-      - --max-num-seqs=4
+      - --max-num-seqs=16
       - --max-num-batched-tokens=8192
       - --enable-chunked-prefill
       - --async-scheduling
       - --enable-prefix-caching
-      - '--speculative-config={"method":"mtp","num_speculative_tokens":3}'
       - '--compilation-config={"max_cudagraph_capture_size": 32}'
       - --reasoning-parser=qwen3
       - --tool-call-parser=qwen3_xml
