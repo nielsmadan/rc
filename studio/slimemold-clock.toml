@@ -1,0 +1,2 @@
+clock_recipients = ["ac-lead", "bellhop-lead", "brigid", "enki", "hooklinesinker-lead", "lightbooth-lead", "lu-ban", "rollout", "stagedoor-lead"]
+pause_marker = "/etc/slimemold/paused"
