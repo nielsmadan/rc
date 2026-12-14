@@ -144,6 +144,16 @@ echo "{self.opt}/tools/claude/2.1.0/bin/claude"
             "sudo -n /usr/local/libexec/studio-load-agent reload com.nielsmadan.colima-watchdog",
         ])
 
+    def test_callboard_reloads_the_federation_worker_through_the_helper(self):
+        result, calls = self.run_script("callboard", "0.4.1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls[1:], [
+            "studio-checkout callboard 0.4.1",
+            f"launchctl print gui/{os.getuid()}/com.nielsmadan.callboard-federation",
+            "launchctl managername",
+            "sudo -n /usr/local/libexec/studio-load-agent reload com.nielsmadan.callboard-federation",
+        ])
+
     def test_status_only_asks_the_checkout(self):
         result, calls = self.run_script("--status")
         self.assertEqual(result.returncode, 0, result.stderr)

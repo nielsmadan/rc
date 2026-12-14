@@ -61,6 +61,18 @@ pinned_versions() {
 
 head_of() { git -c safe.directory="$ROOT/$1" -C "$ROOT/$1" rev-parse --verify --quiet HEAD 2>/dev/null; }
 
+reload_agent() {
+  local label="$1"
+  launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1 || return 0
+  if [ "$(launchctl managername 2>/dev/null)" = Aqua ]; then
+    launchctl bootout "gui/$(id -u)/$label" &&
+      launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/$label.plist" &&
+      echo "reloaded $label"
+  else
+    sudo -n "$LOAD_AGENT_HELPER" reload "$label"
+  fi || { echo "studio-deploy: could not reload $label" >&2; return 1; }
+}
+
 reload_changed_agents() {
   local prev="$1" entry label failed=0
   [ -n "$prev" ] || return 0
@@ -68,14 +80,7 @@ reload_changed_agents() {
     read -r label _ <<<"$entry"
     # shellcheck disable=SC2086
     git -c safe.directory="$ROOT/rc" -C "$ROOT/rc" diff --quiet "$prev" HEAD -- ${entry#* } && continue
-    launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1 || continue
-    if [ "$(launchctl managername 2>/dev/null)" = Aqua ]; then
-      launchctl bootout "gui/$(id -u)/$label" &&
-        launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/$label.plist" &&
-        echo "reloaded $label"
-    else
-      sudo -n "$LOAD_AGENT_HELPER" reload "$label"
-    fi || { echo "studio-deploy: could not reload $label" >&2; failed=1; }
+    reload_agent "$label" || failed=1
   done
   return "$failed"
 }
@@ -93,6 +98,10 @@ rebuild() {
       ;;
     hooklinesinker)
       "$ROOT/bin/hooklinesinker" install --consumer juggler --sink "$JUGGLER_SINK" || failed=1
+      ;;
+    callboard)
+      # The worker keeps running the release it started with until it restarts.
+      reload_agent com.nielsmadan.callboard-federation || failed=1
       ;;
   esac
   [ "$failed" = 0 ] || echo "studio-deploy: $1 is deployed, but re-rendering failed; fix it and deploy $1 again" >&2
