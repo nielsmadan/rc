@@ -13,4 +13,14 @@ status=0
 /opt/bin/slimemold tick --as-clock --apply >>"$log" 2>&1 || status=$?
 # A failed nudge never changes the tick's status, which is what launchd and the watchdog judge.
 /opt/bin/slimemold nudge --as-clock --apply >>"$log" 2>&1 || :
+# Only the poll reads GitHub, so only it gets the tokens, and only once its config exists.
+if [ -f "$HOME/.config/slimemold/poll.toml" ]; then
+    token() {
+        SOPS_AGE_KEY_FILE="$HOME/.config/sops/age/keys.txt" \
+            /usr/local/share/mise/installs/sops/latest/sops decrypt --extract "[\"$1\"]" \
+            "$HOME/.config/sops/secrets.yaml" 2>>"$log" || :
+    }
+    GH_TOKEN=$(token GH_TOKEN) GH_TOKEN_QUANTUMCRAFTIO=$(token GH_TOKEN_QUANTUMCRAFTIO) \
+        /usr/bin/timeout 180 /opt/bin/slimemold poll --as-clock --apply >>"$log" 2>&1 || :
+fi
 exit "$status"
