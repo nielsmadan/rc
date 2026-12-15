@@ -26,6 +26,7 @@ bin/studio-checkout. Installs an exact release of one of these tools under
   devin              Cognition's release bundle, by its manifest's sha256
   stagedoor          GitHub release wheel, dependencies locked by its uv.lock
   curtaincall        the same
+  slimetrail         GitHub release binary, checked against SHA256SUMS too
   lightbooth         GitHub release tarball, checked against SHA256SUMS too, or a
                      commit on its main built from source
 A slimemold or lightbooth commit (default: the tip of main) is fetched into a
@@ -64,7 +65,7 @@ GPG="${STUDIO_TOOL_GPG:-/opt/homebrew/bin/gpg}"
 GPGV="${STUDIO_TOOL_GPGV:-/opt/homebrew/bin/gpgv}"
 CODESIGN="${STUDIO_TOOL_CODESIGN:-/usr/bin/codesign}"
 
-TOOL_NAMES="loadout pratfall bellhop callboard slimemold ringleader hooklinesinker claude codex pi droid opencode devin stagedoor lightbooth curtaincall"
+TOOL_NAMES="loadout pratfall bellhop callboard slimemold ringleader hooklinesinker claude codex pi droid opencode devin stagedoor lightbooth curtaincall slimetrail"
 # Anthropic's release signing key and the publishers' Apple team IDs.
 CLAUDE_KEY_FPR=31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
 CLAUDE_TEAM=Q6L2SF6YDW
@@ -310,21 +311,29 @@ install_ringleader() {
 }
 
 # The binary is ad-hoc signed, so the checksums are all there is to check.
-install_hooklinesinker() {
-  local v="$1" dir="$2" asset=hooklinesinker-macos-universal sum listed
-  fetch "$GITHUB/nielsmadan/hooklinesinker/releases/download/v$v/SHA256SUMS" "$WORK/SHA256SUMS" ||
-    die "no hooklinesinker release $v"
-  check_sha256 "$(github_digest nielsmadan/hooklinesinker "v$v" SHA256SUMS)" "$WORK/SHA256SUMS"
-  sum="$(github_digest nielsmadan/hooklinesinker "v$v" "$asset")"
+install_universal_binary() {
+  local name="$1" v="$2" dir="$3" asset="$1-macos-universal" sum listed
+  fetch "$GITHUB/nielsmadan/$name/releases/download/v$v/SHA256SUMS" "$WORK/SHA256SUMS" ||
+    die "no $name release $v"
+  check_sha256 "$(github_digest "nielsmadan/$name" "v$v" SHA256SUMS)" "$WORK/SHA256SUMS"
+  sum="$(github_digest "nielsmadan/$name" "v$v" "$asset")"
   listed="$(awk -v a="$asset" '$2 == a || $2 == "*"a {print $1}' "$WORK/SHA256SUMS")"
   [ -n "$sum" ] && [ "$sum" = "$listed" ] || die "SHA256SUMS lists '$listed' for $asset, the release '$sum'"
   mkdir -p "$dir/bin"
-  fetch "$GITHUB/nielsmadan/hooklinesinker/releases/download/v$v/$asset" "$dir/bin/hooklinesinker"
-  check_sha256 "$sum" "$dir/bin/hooklinesinker"
-  chmod 755 "$dir/bin/hooklinesinker"
+  fetch "$GITHUB/nielsmadan/$name/releases/download/v$v/$asset" "$dir/bin/$name"
+  check_sha256 "$sum" "$dir/bin/$name"
+  chmod 755 "$dir/bin/$name"
   # Only the arm64 slice carries the linker's ad-hoc signature.
-  "$CODESIGN" --verify --strict --arch arm64 "$dir/bin/hooklinesinker" 2>/dev/null ||
-    die "hooklinesinker $v has a broken arm64 code signature"
+  "$CODESIGN" --verify --strict --arch arm64 "$dir/bin/$name" 2>/dev/null ||
+    die "$name $v has a broken arm64 code signature"
+}
+
+install_hooklinesinker() {
+  install_universal_binary hooklinesinker "$@"
+}
+
+install_slimetrail() {
+  install_universal_binary slimetrail "$@"
 }
 
 install_claude() {

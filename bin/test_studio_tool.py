@@ -194,10 +194,13 @@ class StudioToolTests(unittest.TestCase):
         })
 
     def publish_hooklinesinker(self, version, listed=None):
-        binary = b"#!/bin/sh\necho hooklinesinker\n"
-        sums = f"{listed or sha256(binary)}  hooklinesinker-macos-universal\n".encode()
-        self.release("nielsmadan/hooklinesinker", f"v{version}",
-                     {"hooklinesinker-macos-universal": binary, "SHA256SUMS": sums})
+        self.publish_universal_binary("hooklinesinker", version, listed)
+
+    def publish_universal_binary(self, name, version, listed=None):
+        binary = f"#!/bin/sh\necho {name}\n".encode()
+        sums = f"{listed or sha256(binary)}  {name}-macos-universal\n".encode()
+        self.release(f"nielsmadan/{name}", f"v{version}",
+                     {f"{name}-macos-universal": binary, "SHA256SUMS": sums})
 
     def publish_lightbooth(self, version, listed=None):
         launcher = b"#!/bin/sh\necho lightbooth\n"
@@ -529,6 +532,14 @@ class StudioToolTests(unittest.TestCase):
         run = subprocess.run([str(self.opt / "bin/hooklinesinker")], capture_output=True, text=True)
         self.assertEqual(run.stdout, "hooklinesinker\n")
 
+    def test_installs_slimetrail(self):
+        self.publish_universal_binary("slimetrail", "0.3.1")
+        result = self.run_tool("install", "slimetrail", "0.3.1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.current("slimetrail"), "0.3.1")
+        run = subprocess.run([str(self.opt / "bin/slimetrail")], capture_output=True, text=True)
+        self.assertEqual(run.stdout, "slimetrail\n")
+
     def test_refuses_hooklinesinker_when_sha256sums_disagrees_with_the_release(self):
         self.publish_hooklinesinker("1.4.1", listed="f" * 64)
         result = self.run_tool("install", "hooklinesinker", "1.4.1")
@@ -777,7 +788,7 @@ class StudioToolTests(unittest.TestCase):
         self.assertEqual(self.run_tool("status").stdout.splitlines(), [
             f"{tool}: not deployed"
             for tool in ("loadout", "pratfall", "bellhop", "callboard", "slimemold", "ringleader", "hooklinesinker", "claude", "codex", "pi", "droid", "opencode", "devin",
-                         "stagedoor", "lightbooth", "curtaincall")])
+                         "stagedoor", "lightbooth", "curtaincall", "slimetrail")])
 
 
 if __name__ == "__main__":
