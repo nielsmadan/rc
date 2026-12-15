@@ -25,6 +25,7 @@ bin/studio-checkout. Installs an exact release of one of these tools under
   opencode           Anomaly's GitHub release zip
   devin              Cognition's release bundle, by its manifest's sha256
   stagedoor          GitHub release wheel, dependencies locked by its uv.lock
+  curtaincall        the same
   lightbooth         GitHub release tarball, checked against SHA256SUMS too, or a
                      commit on its main built from source
 A slimemold or lightbooth commit (default: the tip of main) is fetched into a
@@ -63,7 +64,7 @@ GPG="${STUDIO_TOOL_GPG:-/opt/homebrew/bin/gpg}"
 GPGV="${STUDIO_TOOL_GPGV:-/opt/homebrew/bin/gpgv}"
 CODESIGN="${STUDIO_TOOL_CODESIGN:-/usr/bin/codesign}"
 
-TOOL_NAMES="loadout pratfall bellhop callboard slimemold ringleader hooklinesinker claude codex pi droid opencode devin stagedoor lightbooth"
+TOOL_NAMES="loadout pratfall bellhop callboard slimemold ringleader hooklinesinker claude codex pi droid opencode devin stagedoor lightbooth curtaincall"
 # Anthropic's release signing key and the publishers' Apple team IDs.
 CLAUDE_KEY_FPR=31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
 CLAUDE_TEAM=Q6L2SF6YDW
@@ -92,6 +93,7 @@ command_of() {
   case "$1" in
     pratfall) echo prat ;;
     ringleader) echo rl ;;
+    curtaincall) echo curtains ;;
     *) echo "$1" ;;
   esac
 }
@@ -262,6 +264,10 @@ install_slimemold_commit() {
 
 install_stagedoor() {
   install_wheel nielsmadan/stagedoor stagedoor "$@"
+}
+
+install_curtaincall() {
+  install_wheel nielsmadan/curtaincall curtaincall "$@"
 }
 
 # The release tarball's lightbooth-<version> directory: a bundled server run by node 24

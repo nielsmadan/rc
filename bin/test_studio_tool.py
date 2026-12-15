@@ -499,6 +499,14 @@ class StudioToolTests(unittest.TestCase):
         self.assertEqual(self.current("stagedoor"), "0.1.0")
         self.assertTrue((self.opt / "bin/stagedoor").exists())
 
+    def test_installs_curtaincall_and_links_curtains(self):
+        self.publish_wheel("nielsmadan/curtaincall", "curtaincall", "2.4.0", "curtains")
+        result = self.run_tool("install", "curtaincall", "2.4.0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.current("curtaincall"), "2.4.0")
+        run = subprocess.run([str(self.opt / "bin/curtains")], capture_output=True, text=True)
+        self.assertEqual(run.stdout, "curtains 2.4.0\n")
+
     def test_installs_lightbooth_from_its_tarball(self):
         self.publish_lightbooth("0.1.0")
         result = self.run_tool("install", "lightbooth", "0.1.0")
@@ -769,7 +777,7 @@ class StudioToolTests(unittest.TestCase):
         self.assertEqual(self.run_tool("status").stdout.splitlines(), [
             f"{tool}: not deployed"
             for tool in ("loadout", "pratfall", "bellhop", "callboard", "slimemold", "ringleader", "hooklinesinker", "claude", "codex", "pi", "droid", "opencode", "devin",
-                         "stagedoor", "lightbooth")])
+                         "stagedoor", "lightbooth", "curtaincall")])
 
 
 if __name__ == "__main__":
