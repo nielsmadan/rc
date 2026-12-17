@@ -1,0 +1,287 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import math
+import subprocess
+import sys
+from pathlib import Path
+
+
+DEFAULT_SOCKET = Path.home() / "Library/Application Support/Juggler/Scripting/api.sock"
+ITERM_LAYOUT = r'''
+if application id "com.googlecode.iterm2" is not running then error "iTerm2 is not running"
+set fieldSeparator to ASCII character 9
+set layoutRows to {}
+tell application id "com.googlecode.iterm2"
+    repeat with oneWindow in windows
+        set {leftEdge, topEdge, rightEdge, bottomEdge} to bounds of oneWindow
+        set end of layoutRows to "W" & fieldSeparator & leftEdge & fieldSeparator & topEdge & fieldSeparator & rightEdge & fieldSeparator & bottomEdge
+        set tabNumber to 0
+        repeat with oneTab in tabs of oneWindow
+            set paneIDs to unique ID of sessions of oneTab
+            repeat with paneID in paneIDs
+                set end of layoutRows to "P" & fieldSeparator & tabNumber & fieldSeparator & (paneID as text)
+            end repeat
+            set tabNumber to tabNumber + 1
+        end repeat
+    end repeat
+end tell
+set AppleScript's text item delimiters to linefeed
+return layoutRows as text
+'''
+DISPLAY_LAYOUT = r'''
+ObjC.import('Cocoa');
+ObjC.import('CoreGraphics');
+function run() {
+    const screens = $.NSScreen.screens;
+    const displays = [];
+    for (let i = 0; i < screens.count; i++) {
+        const screen = screens.objectAtIndex(i);
+        const description = screen.deviceDescription;
+        const id = description.objectForKey('NSScreenNumber').unsignedIntValue;
+        const {origin, size} = $.CGDisplayBounds(id);
+        displays.push({
+            name: ObjC.unwrap(screen.localizedName),
+            builtin: Boolean($.CGDisplayIsBuiltin(id)),
+            primary: Boolean($.CGDisplayIsMain(id)),
+            bounds: [origin.x, origin.y, size.width, size.height]
+        });
+    }
+    return JSON.stringify(displays);
+}
+'''
+
+
+class CommandError(Exception):
+    pass
+
+
+class HTTPError(CommandError):
+    def __init__(self, status, message):
+        super().__init__(f"HTTP {status} {message}")
+        self.status = status
+
+
+def run_command(arguments, input_text, timeout):
+    try:
+        process = subprocess.run(
+            arguments, input=input_text, capture_output=True, text=True, timeout=timeout, check=False
+        )
+    except subprocess.TimeoutExpired as error:
+        raise CommandError(f"{arguments[0]} timed out") from error
+    if process.returncode:
+        raise CommandError(f"{arguments[0]} failed: {process.stderr.strip()}")
+    return process.stdout
+
+
+def request(socket, method="GET", route="", body=None):
+    target = "/v1/sessions" + route
+    arguments = [
+        "/usr/bin/curl", "--disable", "--silent", "--show-error", "--noproxy", "*",
+        "--max-time", "8", "--unix-socket", str(socket), "--write-out", "\n%{http_code}",
+        "--request", method,
+    ]
+    if body is not None:
+        arguments += ["--header", "Content-Type: application/json", "--data-binary", "@-"]
+    arguments.append("http://localhost" + target)
+    try:
+        output = run_command(arguments, json.dumps(body) if body is not None else None, timeout=10)
+        value, _, status = output.rpartition("\n")
+        status = int(status)
+        payload = json.loads(value)
+        if status != 200:
+            raise HTTPError(status, payload.get("error", "request failed"))
+        if not isinstance(payload["sessions"], list):
+            raise ValueError("sessions must be a list")
+    except HTTPError:
+        raise
+    except (CommandError, OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+        detail = f"{method} {target} failed: {error}"
+        if method != "GET":
+            detail += ". The server may have applied the request"
+        raise CommandError(detail) from error
+    return payload
+
+
+def parse_windows(raw):
+    windows = []
+    for line in raw.rstrip("\r\n").splitlines():
+        kind, *fields = line.split("\t")
+        if kind == "W":
+            left, top, right, bottom = map(int, fields)
+            windows.append({"bounds": [left, top, right - left, bottom - top], "tabs": []})
+        elif kind == "P":
+            index, pane = fields
+            index = int(index)
+            tabs = windows[-1]["tabs"]
+            if index < 0:
+                raise ValueError("negative tab index")
+            while len(tabs) <= index:
+                tabs.append([])
+            tabs[index].append(pane)
+        else:
+            raise ValueError("unexpected iTerm2 record")
+    return windows
+
+
+def rectangle(value):
+    x, y, width, height = value
+    if any(type(number) not in (int, float) or not math.isfinite(number) for number in value):
+        raise ValueError("invalid bounds")
+    if width <= 0 or height <= 0:
+        raise ValueError("invalid bounds size")
+    return x, y, width, height
+
+
+def load_layout(layout_file):
+    try:
+        if layout_file:
+            layout = json.loads(layout_file.read_text())
+        else:
+            layout = {
+                "displays": json.loads(run_command(["/usr/bin/osascript", "-l", "JavaScript"], DISPLAY_LAYOUT, 10)),
+                "windows": parse_windows(run_command(["/usr/bin/osascript"], ITERM_LAYOUT, 10)),
+            }
+        displays = [{**item, "bounds": rectangle(item["bounds"])} for item in layout["displays"]]
+        windows = [(rectangle(item["bounds"]), item["tabs"]) for item in layout["windows"]]
+        if any(
+            type(display["builtin"]) is not bool or type(display["primary"]) is not bool
+            or not isinstance(display["name"], str)
+            for display in displays
+        ) or sum(display["primary"] for display in displays) != 1:
+            raise ValueError("invalid display list or missing unique primary display")
+        pane_ids = set()
+        for _, tabs in windows:
+            if not isinstance(tabs, list) or any(not isinstance(tab, list) for tab in tabs):
+                raise ValueError("invalid tab list")
+            for pane in (pane for tab in tabs for pane in tab):
+                if not isinstance(pane, str) or not pane or pane.casefold() in pane_ids:
+                    raise ValueError("missing or duplicate iTerm2 pane ID")
+                pane_ids.add(pane.casefold())
+    except (CommandError, OSError, ValueError, TypeError, KeyError, IndexError, OverflowError) as error:
+        raise CommandError(f"layout lookup failed: {error}") from error
+    return displays, windows
+
+
+def overlap(a, b):
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    width = max(0, min(ax + aw, bx + bw) - max(ax, bx))
+    height = max(0, min(ay + ah, by + bh) - max(ay, by))
+    return width * height
+
+
+def pane_ranks(displays, windows, staircase_display=None):
+    displays = sorted(displays, key=lambda screen: (screen["builtin"], screen["bounds"][0]))
+    primary = next(display for display in displays if display["primary"])
+    if staircase_display is None:
+        external = [display for display in displays if not display["builtin"]]
+        staircase = external[1] if len(external) == 3 else primary
+    else:
+        staircase = next((display for display in displays if display["name"] == staircase_display), primary)
+    assigned = [[] for _ in displays]
+    for bounds, tabs in windows:
+        areas = [overlap(bounds, display["bounds"]) for display in displays]
+        best = max(range(len(displays)), key=areas.__getitem__)
+        if areas[best] > 0:
+            assigned[best].append((bounds, tabs))
+
+    ordered = (
+        tabs
+        for display, group in zip(displays, assigned)
+        for _, tabs in sorted(group, key=lambda window: window_key(window[0], display is staircase))
+    )
+    panes = (pane for tabs in ordered for tab in tabs for pane in tab)
+    return {pane.casefold(): index for index, pane in enumerate(panes)}
+
+
+def window_key(bounds, staircase):
+    x, y, _, _ = bounds
+    return (x, -y) if staircase else (y,)
+
+
+def proposed_order(snapshot, ranks):
+    rows = snapshot["sessions"]
+    matched = {}
+    unmatched = []
+    for index, row in enumerate(rows):
+        pane = row.get("layoutPaneID")
+        rank = ranks.get(pane.casefold()) if row["terminalType"] == "iterm2" and pane else None
+        if rank is None:
+            unmatched.append(row)
+        else:
+            matched[index] = rank
+
+    for row in unmatched:
+        label = json.dumps(row["displayName"], ensure_ascii=False)
+        print(f"Unmatched {row['terminalType']} session {label} ({row['id']})", file=sys.stderr)
+    if not matched and any(row["terminalType"] == "iterm2" for row in rows):
+        raise CommandError("no tracked iTerm2 sessions matched the layout")
+
+    ordered = list(rows)
+    sorted_rows = sorted(matched, key=matched.__getitem__)
+    for slot, source in zip(matched, sorted_rows):
+        ordered[slot] = rows[source]
+    return [row["id"] for row in ordered]
+
+
+def get_order(args):
+    ranks = pane_ranks(*load_layout(args.layout_json), args.staircase_display)
+    snapshot = request(args.socket)
+    ids = proposed_order(snapshot, ranks)
+    if args.dry_run:
+        rows = {row["id"]: row for row in snapshot["sessions"]}
+        print(f"Requested order before grouping in {snapshot['mode']} mode", file=sys.stderr)
+        for position, identifier in enumerate(ids, 1):
+            row = rows[identifier]
+            label = json.dumps(row["displayName"], ensure_ascii=False)
+            print(f"{position:3}  {row['state']:<11}  {label}", file=sys.stderr)
+    return ids, ranks
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Order Juggler sessions by the current iTerm2 desktop layout.")
+    parser.add_argument("--socket", type=Path, default=DEFAULT_SOCKET, help="override the Juggler Unix socket")
+    parser.add_argument("--dry-run", action="store_true", help="preview session names and the proposed UUID order without writing")
+    parser.add_argument(
+        "--staircase-display",
+        help="override the staircase display by name (defaults to the middle of three external displays; "
+        "uses the primary display for other layouts or an unknown name)",
+    )
+    parser.add_argument("--reactivate-all", action="store_true", help="reactivate all backburnered sessions before ordering")
+    parser.add_argument("--layout-json", type=Path, help="use a captured or mocked display and window layout")
+    args = parser.parse_args()
+    reactivated = False
+    try:
+        ids, ranks = get_order(args)
+        if args.dry_run:
+            if args.reactivate_all:
+                print(
+                    "Reactivation may change session order and unmatched slots. "
+                    "A live run computes the permutation after reactivation.",
+                    file=sys.stderr,
+                )
+            print(json.dumps({"wouldReactivateAll": args.reactivate_all, "currentSnapshotIDs": ids}))
+            return 0
+        if args.reactivate_all:
+            request(args.socket, "POST", "/reactivate", {"all": True})
+            reactivated = True
+            ids = proposed_order(request(args.socket), ranks)
+        try:
+            result = request(args.socket, "PUT", "/order", {"ids": ids})
+        except HTTPError as error:
+            if error.status != 409:
+                raise
+            print("Juggler's sessions changed. Refreshing layout and retrying once.", file=sys.stderr)
+            ids, _ = get_order(args)
+            result = request(args.socket, "PUT", "/order", {"ids": ids})
+        print(json.dumps({"mode": result["mode"], "ids": [row["id"] for row in result["sessions"]]}))
+        return 0
+    except (CommandError, OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+        prefix = "Reactivation committed, but ordering failed" if reactivated else parser.prog
+        print(f"{prefix}: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
