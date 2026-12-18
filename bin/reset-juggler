@@ -103,6 +103,15 @@ def request(socket, method="GET", route="", body=None):
     return payload
 
 
+def reactivate_all(socket):
+    try:
+        request(socket, "PATCH", body={"all": True, "backburnered": False})
+    except HTTPError as error:
+        if error.status != 405:
+            raise
+        request(socket, "POST", "/reactivate", {"all": True})
+
+
 def parse_windows(raw):
     windows = []
     for line in raw.rstrip("\r\n").splitlines():
@@ -264,7 +273,7 @@ def main():
             print(json.dumps({"wouldReactivateAll": args.reactivate_all, "currentSnapshotIDs": ids}))
             return 0
         if args.reactivate_all:
-            request(args.socket, "POST", "/reactivate", {"all": True})
+            reactivate_all(args.socket)
             reactivated = True
             ids = proposed_order(request(args.socket), ranks)
         try:
