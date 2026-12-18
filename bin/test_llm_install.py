@@ -264,6 +264,15 @@ class LlmInstallTests(unittest.TestCase):
         self.run_script(*FIRST_RUN)
         self.assertEqual((self.etc / "egress-local.nft").read_text(), "define LAN_IFS = { \"eth9\" }\n")
 
+    def test_rewritten_network_file_reloads_the_egress_block(self):
+        self.run_script(*FIRST_RUN)
+        self.fill_router_env()
+        self.run_script()
+        (self.etc / "egress-local.nft").unlink()
+        _, calls = self.run_script()
+        self.assertTrue((self.etc / "egress-local.nft").exists())
+        self.assertIn("systemctl reload llm-egress.service", calls)
+
     def test_changed_nginx_conf_restarts_the_service_without_a_pull(self):
         self.run_script(*FIRST_RUN)
         (self.srv / "nginx.conf").write_text("old\n")

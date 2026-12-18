@@ -176,6 +176,7 @@ if [ ! -f "$LOCAL_NFT" ]; then
   if pending "write $LOCAL_NFT:"; then
     printf '%s\n' "$network" > "$LOCAL_NFT" || die "could not write $LOCAL_NFT"
   fi
+  EGRESS_CHANGED=1
   printf '%s\n' "$network" | sed 's/^/    /'
 fi
 
