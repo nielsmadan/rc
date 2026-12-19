@@ -398,6 +398,11 @@ if [ "$MACHINE_PROFILE" = studio ]; then
   if ! is_skipped slimemold-tick-agent; then
     load_agent com.nielsmadan.slimemold-tick "$SLIMEMOLD_TICK_PLIST"
   fi
+  SLIMEMOLD_RESOURCES_PLIST="$HOME/Library/LaunchAgents/com.nielsmadan.slimemold-resources.plist"
+  link slimemold-resources-agent launchd/com.nielsmadan.slimemold-resources.plist "$SLIMEMOLD_RESOURCES_PLIST"
+  if ! is_skipped slimemold-resources-agent; then
+    load_agent com.nielsmadan.slimemold-resources "$SLIMEMOLD_RESOURCES_PLIST"
+  fi
   # The fleet's web view and Telegram gateway, each kept running by launchd.
   # And the state committer, every 30 minutes, and callboard's federation worker.
   for service in lightbooth stagedoor-serve stagedoor-relay fleet-state-sync callboard-federation; do

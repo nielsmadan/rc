@@ -5,7 +5,7 @@ usage() {
   cat <<'EOF'
 usage: studio-deploy <repo> [<ref>]
        studio-deploy <tool> <version>
-       studio-deploy slimemold|lightbooth [<commit>]
+       studio-deploy <tool built from main> [<commit>]
        studio-deploy --rollback <repo|tool>
        studio-deploy --restore <tool> <version>
        studio-deploy --status [<repo|tool>...]
@@ -22,7 +22,8 @@ through sudo); then this re-renders, as you, what reads it:
 
 <ref> defaults to the tip of the repo's default branch (rc: master, ac: main),
 and only a commit on that branch is accepted.
-slimemold and lightbooth also deploy from a commit on their main (default: the
+loadout, pratfall, bellhop, callboard, slimemold, ringleader, stagedoor,
+curtaincall and lightbooth also deploy from a commit on their main (default: the
 tip), built from source, so a merged change needs no release.
 --rollback goes back to the commit or version the last deploy replaced, and
 re-renders.
@@ -45,6 +46,7 @@ AGENT_FILES=(
   "com.nielsmadan.colima-watchdog launchd/com.nielsmadan.colima-watchdog.plist bin/colima-watchdog"
   "com.nielsmadan.resource-log launchd/com.nielsmadan.resource-log.plist"
   "com.nielsmadan.slimemold-tick launchd/com.nielsmadan.slimemold-tick.plist"
+  "com.nielsmadan.slimemold-resources launchd/com.nielsmadan.slimemold-resources.plist"
   "com.nielsmadan.lightbooth launchd/com.nielsmadan.lightbooth.plist bin/fleet-service"
   "com.nielsmadan.stagedoor-serve launchd/com.nielsmadan.stagedoor-serve.plist bin/fleet-service"
   "com.nielsmadan.stagedoor-relay launchd/com.nielsmadan.stagedoor-relay.plist bin/fleet-service"

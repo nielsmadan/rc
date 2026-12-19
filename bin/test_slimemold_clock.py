@@ -11,6 +11,21 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ClockTemplateTest(unittest.TestCase):
+    def test_resources_plist_samples_every_minute_into_a_private_log(self):
+        plist = plistlib.loads((ROOT / "launchd/com.nielsmadan.slimemold-resources.plist").read_bytes())
+        self.assertEqual(plist["StartInterval"], 60)
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            fake = home / "slimemold"
+            fake.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >&2\n')
+            fake.chmod(0o700)
+            command = plist["ProgramArguments"][2].replace("/opt/bin/slimemold", shlex.quote(str(fake)))
+            p = subprocess.run(["/bin/sh", "-c", command], env={"HOME": str(home), "PATH": os.defpath}, timeout=5, check=False)
+            log = home / "Library/Logs/slimemold/resources.log"
+            self.assertEqual(p.returncode, 0)
+            self.assertEqual(log.read_text(), "resources sample\n")
+            self.assertEqual(log.stat().st_mode & 0o777, 0o600)
+
     def test_plist_dispatches_with_bounded_logs(self):
         plist = plistlib.loads((ROOT / "launchd/com.nielsmadan.slimemold-tick.plist").read_bytes())
         self.assertEqual(plist["StartInterval"], 300)

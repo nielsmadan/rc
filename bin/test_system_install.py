@@ -209,6 +209,15 @@ class SystemInstallTests(unittest.TestCase):
             result.stdout,
         )
 
+    def test_check_installs_the_resource_cleanup_grant(self):
+        result, _ = self.run_script("--check", "--profile", "studio")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            f"+ sudo install -o root -g wheel -m 644 {self.opt}/rc/studio/slimemold-resource-cleanup.toml"
+            " /etc/slimemold/resource-cleanup.toml",
+            result.stdout,
+        )
+
     def test_check_upgrade_runs_system_upgrade_after_the_mise_install(self):
         result, _ = self.run_script("--check", "--upgrade", "--profile", "studio")
         self.assertEqual(result.returncode, 0, result.stderr)

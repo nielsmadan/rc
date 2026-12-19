@@ -29,6 +29,7 @@ PF_PLIST="/Library/LaunchDaemons/$PF_LABEL.plist"
 FLEET_HELPER=/usr/local/bin/studio-fleet
 FLEET_LABEL=com.nielsmadan.studio-fleet-boot
 FLEET_PLIST="/Library/LaunchDaemons/$FLEET_LABEL.plist"
+RESOURCE_CLEANUP_GRANT=/etc/slimemold/resource-cleanup.toml
 FEDERATION_WRAPPERS=/usr/local/libexec/callboard-federation
 # Admin's CARGO_HOME holds the rustup proxies every user runs (see mise/studio.toml).
 # mise never needs sudo, since admin owns SYSTEM_MISE_DIR.
@@ -68,6 +69,9 @@ that block the Studio's new connections to the home network, with bin/studio-pf 
 the LaunchDaemon that loads them at boot and every five minutes. It also installs
 bin/studio-fleet as /usr/local/bin/studio-fleet, this admin's command to stop and
 start the agent fleet, and the LaunchDaemon that removes a pause set until boot.
+Last it installs studio/slimemold-resource-cleanup.toml as
+/etc/slimemold/resource-cleanup.toml, which names the one agent that may end
+orphaned processes.
 EOF
 }
 
@@ -267,6 +271,10 @@ install_fleet_daemon() {
   load_daemon "$FLEET_LABEL" "$FLEET_PLIST" "$INSTALLED"
 }
 
+install_resource_cleanup_grant() {
+  sudo_install "$DEPLOYED_RC/studio/slimemold-resource-cleanup.toml" "$RESOURCE_CLEANUP_GRANT" 644
+}
+
 load_daemon() {
   local label="$1" plist="$2" changed="$3"
   if [ "$CHECK" = 0 ] && sudo launchctl print "system/$label" >/dev/null 2>&1; then
@@ -376,6 +384,7 @@ install_upgrade_daemon
 require "the pf rules"
 install_pf_daemon
 install_fleet_daemon
+install_resource_cleanup_grant
 
 if [ "${#FAILURES[@]}" -gt 0 ]; then
   printf '\nFailed steps:\n' >&2
