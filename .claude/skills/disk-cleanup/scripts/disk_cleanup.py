@@ -15,9 +15,11 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 HOME = Path.home()
 DERIVED_DATA = HOME / "Library/Developer/Xcode/DerivedData"
@@ -29,8 +31,23 @@ NPM_CACHE = HOME / ".npm/_cacache"
 CATEGORIES = ("simulators", "runtimes", "derived-data", "device-support", "rust-targets", "archive-artifacts",
               "idle-checkouts", "stale-builds", "package-caches")
 REVIEW_MIN_BYTES = 5 * 1024**3
-IDLE_CHECKOUT_MIN_BYTES = 1024**3
 CACHE_MIN_BYTES = 1024**3
+WORKSPACE_MIN_BYTES = 100 * 1024**2
+SOURCE_SKIP = frozenset({".git", "node_modules", "Pods", ".venv", "venv", "target", "build", "dist",
+                         ".build", ".gradle", ".cxx", ".next", ".dart_tool", ".cache", ".local",
+                         ".dryheave", ".pnpm-store", ".yarn"})
+WORKTREE_CONTAINERS = frozenset({".gc", ".claude", ".codex"})
+IDLE_PROCESSES = frozenset({"zsh", "bash", "sh", "fish", "tmux", "ssh", "limactl", "sops", "nono", "log"})
+DEPENDENCY_DIRS = frozenset({"node_modules", "Pods", ".venv"})
+XCODE_CACHE_DIRS = frozenset({"ModuleCache.noindex", "SDKExplicitPrecompiledModules", "CompilationCache.noindex",
+                              "Index.noindex", "SDKStatCaches.noindex", "SourcePackages"})
+XCODE_DIRS = XCODE_CACHE_DIRS | {"Build", "Intermediates.noindex", "Products", "Logs", "generated"}
+SWIFT_DIRS = frozenset({"artifacts", "checkouts", "repositories", "plugins", "out", "index-build",
+                        "debug", "release", "ModuleCache"})
+LOCAL_CACHES = (".local/go-mod", ".local/go-build", ".local/bun-cache", ".local/uv-cache",
+                ".local/cargo/registry", ".local/cargo/git", ".cache/go/build", ".cache/go/mod",
+                ".cache/go/lint", ".cache/uv", ".cache/bun", ".cache/cargo-home/registry",
+                ".cache/cargo-home/git")
 
 
 @dataclass(frozen=True)
@@ -42,6 +59,20 @@ class Item:
     reason: str
     kind: str
     target: object
+    touched: str | None = None
+    obsolete: bool = False
+
+
+@dataclass(frozen=True)
+class WorkspaceArtifact:
+    path: Path
+    checkout: Path | None
+    category: str
+    reason: str
+    touched: dt.datetime
+    repository: str | None = None
+    automatic: bool = True
+    obsolete: bool = False
 
 
 def run(cmd):
@@ -51,7 +82,14 @@ def run(cmd):
 def sizes_of(paths):
     existing = [str(p) for p in paths if Path(p).exists()]
     chunks = [existing[i:i + 500] for i in range(0, len(existing), 500)]
-    out = "".join(subprocess.run(["du", "-sk", *c], capture_output=True, text=True).stdout for c in chunks)
+    results = [subprocess.run(["du", "-sk", "-x", *c], capture_output=True, text=True) for c in chunks]
+    for result in results:
+        if result.returncode:
+            diagnostics = result.stderr.splitlines()
+            reasons = Counter(line.rsplit(": ", 1)[-1] for line in diagnostics)
+            detail = ", ".join(f"{count} {reason}" for reason, count in reasons.items())
+            print(f"du returned {result.returncode}; some sizes are partial ({detail})", file=sys.stderr)
+    out = "".join(result.stdout for result in results)
     return {
         line.split("\t", 1)[1]: int(line.split("\t", 1)[0]) * 1024
         for line in out.splitlines()
@@ -170,22 +208,6 @@ def classify_device_support(entries):
     ]
 
 
-def classify_rust_targets(entries, now, build_days):
-    def decide(e):
-        idle = (now - e["mtime"]).days
-        if not e["has_manifest"]:
-            return "DELETE", "no Cargo.toml beside it any more"
-        if idle >= build_days and e["size"] >= 1024**3:
-            return "REVIEW", f"not built for {idle} days"
-        return None
-
-    return [
-        Item("rust-targets", verdict[0], str(e["path"]), e["size"], verdict[1], "path", str(e["path"]))
-        for e in entries
-        if (verdict := decide(e))
-    ]
-
-
 def artifact_reason(path, siblings):
     name = path.name
     gradle_project = bool({"build.gradle", "build.gradle.kts"} & siblings)
@@ -198,6 +220,8 @@ def artifact_reason(path, siblings):
     if name == ".cxx" and gradle_project:
         return "Android native build output"
     if name == "build" and any(s.endswith((".xcodeproj", ".xcworkspace")) for s in siblings):
+        return "Xcode build output"
+    if name in XCODE_CACHE_DIRS and any(s.endswith((".xcodeproj", ".xcworkspace")) for s in siblings):
         return "Xcode build output"
     if name in ("build", ".dart_tool") and "pubspec.yaml" in siblings:
         return "Flutter build output"
@@ -219,53 +243,68 @@ def matched_artifacts(parent, dirs, siblings):
             if not (parent / d).is_symlink() and (reason := artifact_reason(parent / d, siblings))}
 
 
-def classify_archive_artifacts(entries):
-    return [
-        Item("archive-artifacts", "DELETE", str(e["path"]), e["size"], e["reason"], "path", str(e["path"]))
-        for e in entries
-    ]
+def classify_archive_artifacts(entries, now, build_days, procs=()):
+    artifacts = [WorkspaceArtifact(e["path"], checkout_of(e["path"]), "archive-artifacts", e["reason"], e["touched"])
+                 for e in entries]
+    sizes = {str(e["path"]): e["size"] for e in entries}
+    return classify_workspace_artifacts(artifacts, now, build_days, procs, lambda paths: sizes, minimum=0)
 
 
-def describe_names(paths):
-    counts = Counter(path.name for path in paths)
-    return ", ".join(f"{name} x{n}" if n > 1 else name for name, n in counts.most_common())
+def under(path, root):
+    return path == str(root) or path.startswith(str(root) + "/")
 
 
-def in_use_note(checkout, procs):
-    root = str(checkout)
-    users = Counter(cmd for cmd, cwd in procs if cwd == root or cwd.startswith(root + "/"))
-    return "; in use by " + ", ".join(f"{c} x{n}" if n > 1 else c for c, n in users.most_common()) if users else ""
+def artifact_users(artifact, procs):
+    return Counter(cmd for cmd, path in procs if under(path, artifact.path)
+                   or (artifact.checkout is not None and cmd not in IDLE_PROCESSES
+                       and under(path, artifact.checkout)))
 
 
-def classify_idle_checkouts(entries, now, stale_days, procs=()):
-    def idle(e):
-        return (now - e["last_activity"]).days
+def duplicate_artifacts(artifacts):
+    groups = {}
+    for artifact in artifacts:
+        if artifact.repository and artifact.checkout and artifact.automatic and not artifact.obsolete:
+            key = (artifact.repository, artifact.category, artifact.reason, artifact.path.relative_to(artifact.checkout))
+            groups.setdefault(key, []).append(artifact)
+    copies = {}
+    for group in groups.values():
+        keeper = max(group, key=lambda a: (a.touched, str(a.path)))
+        copies.update({a.path: keeper.path for a in group if a.path != keeper.path})
+    return copies
 
-    return [
-        Item("idle-checkouts", "REVIEW", str(e["path"]), e["size"],
-             f"idle {idle(e)} days: {describe_names(p for p, _ in e['artifacts'])}{in_use_note(e['path'], procs)}",
-             "paths", tuple(str(path) for path, _ in e["artifacts"]))
-        for e in entries
-        if idle(e) >= stale_days and e["size"] >= IDLE_CHECKOUT_MIN_BYTES
-    ]
+
+def workspace_item_reason(artifact, duplicates, now, build_days):
+    age = (now - artifact.touched).days
+    if artifact.obsolete:
+        return f"{artifact.reason}, {age} days old"
+    if artifact.path in duplicates:
+        return f"{artifact.reason}, {age} days old; another copy at {duplicates[artifact.path]}"
+    if age >= build_days:
+        return f"{artifact.reason}, untouched {age} days"
+    return None
 
 
-def classify_stale_builds(entries, now, build_days, procs=()):
-    def stale(e):
-        return [d for d in e["dirs"] if (now - d["touched"]).days >= build_days]
-
-    def item(e, dirs):
-        newest = min((now - d["touched"]).days for d in dirs)
-        return Item("stale-builds", "REVIEW", f"builds:{e['path']}", sum(d["size"] for d in dirs),
-                    f"untouched {newest}+ days: {describe_names(d['path'] for d in dirs)}"
-                    f"{in_use_note(e['path'], procs)}",
-                    "paths", tuple(str(d["path"]) for d in dirs))
-
-    return [
-        item(e, dirs)
-        for e in entries
-        if (dirs := stale(e)) and sum(d["size"] for d in dirs) >= IDLE_CHECKOUT_MIN_BYTES
-    ]
+def classify_workspace_artifacts(artifacts, now, build_days, procs=(), measure=sizes_of, minimum=WORKSPACE_MIN_BYTES):
+    duplicates = duplicate_artifacts(artifacts)
+    eligible = [(a, reason, artifact_users(a, procs)) for a in artifacts
+                if (reason := workspace_item_reason(a, duplicates, now, build_days))]
+    deletable = {a.path for a, _, users in eligible if a.automatic and not users}
+    descendants = {p for a, _, _ in eligible for p in a.path.parents}
+    eligible = [(a, r, users) for a, r, users in eligible
+                if not any(p in deletable for p in a.path.parents)
+                and (a.path in deletable or a.path not in descendants)]
+    sizes = measure(a.path for a, _, _ in eligible)
+    items = []
+    for artifact, reason, users in eligible:
+        size = sizes.get(str(artifact.path), 0)
+        if size < minimum and not artifact.obsolete:
+            continue
+        action = "DELETE" if artifact.automatic and not users else "REVIEW"
+        if users:
+            reason += "; in use by " + ", ".join(f"{c} x{n}" if n > 1 else c for c, n in users.most_common())
+        items.append(Item(artifact.category, action, str(artifact.path), size, reason, "path", str(artifact.path),
+                          artifact.touched.isoformat(), artifact.obsolete))
+    return items
 
 
 def gradle_version(name):
@@ -347,33 +386,26 @@ def collect_device_support():
     return [{"path": p, "size": sizes.get(str(p), 0)} for p in dirs]
 
 
-def find_rust_targets(workspace, max_depth=4):
-    skip = {".git", "node_modules", "Pods", ".venv", "venv", "build", "dist"}
+def source_dirs(here, dirs, skip=SOURCE_SKIP):
+    if here.name in WORKTREE_CONTAINERS:
+        return [d for d in dirs if d == "worktrees" and not (here / d).is_symlink()]
+    return [d for d in dirs if d not in skip and (not d.startswith(".") or d in WORKTREE_CONTAINERS or d == ".yarn")
+            and not (here / d).is_symlink()]
+
+
+def find_rust_targets(workspace, max_depth=12):
     found = []
     for root, dirs, _ in os.walk(workspace):
-        depth = len(Path(root).relative_to(workspace).parts)
-        if "target" in dirs and (Path(root) / "target" / "CACHEDIR.TAG").exists():
-            found.append(Path(root) / "target")
-        dirs[:] = [] if depth >= max_depth else [d for d in dirs if d not in skip and d != "target"]
+        here = Path(root)
+        depth = len(here.relative_to(workspace).parts)
+        target = here / "target"
+        if "target" in dirs and not target.is_symlink() and (target / "CACHEDIR.TAG").is_file():
+            found.append(target)
+        dirs[:] = [] if depth >= max_depth else source_dirs(here, dirs)
     return found
 
 
-def collect_rust_targets(workspace):
-    targets = find_rust_targets(workspace)
-    sizes = sizes_of(targets)
-
-    def last_build(t):
-        stamps = [p.stat().st_mtime for p in (t / "debug", t / "release", t) if p.exists()]
-        return dt.datetime.fromtimestamp(max(stamps), dt.timezone.utc)
-
-    return [
-        {"path": t, "size": sizes.get(str(t), 0), "has_manifest": (t.parent / "Cargo.toml").exists(),
-         "mtime": last_build(t)}
-        for t in targets
-    ]
-
-
-def walk_artifacts(root, skip=frozenset({".git"}), max_depth=None, stop_at_repos=False):
+def walk_artifacts(root, max_depth=None, stop_at_repos=False):
     found, repos = [], []
     for parent, dirs, files in os.walk(root):
         here = Path(parent)
@@ -384,8 +416,8 @@ def walk_artifacts(root, skip=frozenset({".git"}), max_depth=None, stop_at_repos
         matched = matched_artifacts(here, candidates, siblings)
         found += [(here / d, reason) for d, reason in matched.items()]
         depth = len(here.relative_to(root).parts)
-        dirs[:] = [] if max_depth is not None and depth >= max_depth else [
-            d for d in candidates if d not in matched and d not in skip]
+        dirs[:] = [] if max_depth is not None and depth >= max_depth else source_dirs(
+            here, [d for d in candidates if d not in matched], SOURCE_SKIP - {".yarn"})
     return found, repos
 
 
@@ -393,23 +425,30 @@ def find_archive_artifacts(root):
     return walk_artifacts(root)[0]
 
 
-def collect_archive_artifacts(archive):
-    found = find_archive_artifacts(archive)
-    sizes = sizes_of(path for path, _ in found)
-    return [{"path": path, "reason": reason, "size": sizes.get(str(path), 0)} for path, reason in found]
+def collect_archive_artifacts(archive, now, build_days):
+    found = []
+    for path, reason in find_archive_artifacts(archive):
+        checkout = checkout_of(path)
+        if path.name in DEPENDENCY_DIRS and not verified_dependency(path, checkout or archive):
+            continue
+        parts = [(p, reason) for p in split_build(path, reason) if real_dir(p, checkout or archive)]
+        found += untracked(checkout, parts) if checkout else parts
+    dated = [(p, r, touched) for p, r in found if (now - (touched := last_touched(p, depth=2))).days >= build_days]
+    sizes = sizes_of(path for path, _, _ in dated)
+    return [{"path": path, "reason": reason, "size": sizes.get(str(path), 0), "touched": touched}
+            for path, reason, touched in dated]
 
 
-def find_checkouts(workspace, max_depth=3):
+def find_checkouts(workspace, max_depth=6):
     found = []
     for root, dirs, files in os.walk(workspace):
         rel = Path(root).relative_to(workspace)
-        if rel.parts and (".git" in dirs or ".git" in files):
+        if ".git" in dirs or ".git" in files:
             found.append(Path(root))
             dirs[:] = []
             continue
-        top = not rel.parts
-        dirs[:] = [] if len(rel.parts) >= max_depth else [
-            d for d in dirs if not d.startswith(".") and d != "node_modules" and not (top and d == "_archive")]
+        dirs[:] = [] if len(rel.parts) >= max_depth else source_dirs(
+            Path(root), [d for d in dirs if rel.parts or d != "_archive"])
     return found
 
 
@@ -431,40 +470,20 @@ def last_git_activity(checkout):
     return max(stamps) if stamps else mtime(checkout)
 
 
-def find_checkout_artifacts(checkout, max_depth=6):
-    return walk_artifacts(checkout, skip=frozenset({".git", "target"}), max_depth=max_depth, stop_at_repos=True)
+def find_checkout_artifacts(checkout, max_depth=8):
+    return walk_artifacts(checkout, max_depth=max_depth, stop_at_repos=True)
 
 
 def untracked(checkout, artifacts):
     rels = [str(path.relative_to(checkout)) for path, _ in artifacts]
     if not rels:
         return []
-    out = subprocess.run(["git", "-C", str(checkout), "ls-files", "-z", "--", *rels], capture_output=True, text=True)
+    out = subprocess.run(["git", "--literal-pathspecs", "-C", str(checkout), "ls-files", "-z", "--", *rels],
+                         capture_output=True, text=True)
     if out.returncode != 0:
         return []
     tracked = [t for t in out.stdout.split("\0") if t]
     return [a for a, rel in zip(artifacts, rels) if not any(t == rel or t.startswith(rel + "/") for t in tracked)]
-
-
-def collect_idle_checkouts(workspace, now, stale_days):
-    queue = find_checkouts(workspace)
-    found = []
-    while queue:
-        checkout = queue.pop()
-        activity = last_git_activity(checkout)
-        if (now - activity).days < stale_days:
-            continue
-        artifacts, nested = find_checkout_artifacts(checkout)
-        queue += nested
-        found.append((checkout, activity, untracked(checkout, artifacts)))
-    sizes = sizes_of(path for _, _, artifacts in found for path, _ in artifacts)
-    return [
-        {"path": c, "artifacts": artifacts,
-         "size": sum(sizes.get(str(path), 0) for path, _ in artifacts),
-         "last_activity": max([git_activity] + [mtime(path) for path, _ in artifacts if path.exists()])}
-        for c, git_activity, artifacts in found
-        if artifacts
-    ]
 
 
 def last_touched(path, depth=3, limit=20000):
@@ -494,46 +513,245 @@ def ignored_cache_dir(checkout):
     return [(cache, "git-ignored tool scratch")] if check.returncode == 0 else []
 
 
-def collect_stale_builds(workspace, now, stale_days, build_days):
-    queue = find_checkouts(workspace)
+def checkout_of(path):
+    return next((p for p in path.parents if (p / ".git").exists()), None)
+
+
+def repository_identity(checkout):
+    result = subprocess.run(["git", "-C", str(checkout), "config", "--get", "remote.origin.url"],
+                            capture_output=True, text=True)
+    if result.returncode == 0:
+        url = result.stdout.strip()
+        if "://" in url:
+            try:
+                parsed = urlsplit(url)
+                if parsed.hostname:
+                    port = f":{parsed.port}" if parsed.port is not None else ""
+                    return f"{parsed.hostname.lower()}{port}/{parsed.path.strip('/').removesuffix('.git')}"
+            except ValueError:
+                return str(checkout)
+        match = re.fullmatch(r"(?:[^@]+@)?([^:/]+):(.+)", url)
+        if match:
+            return f"{match[1].lower()}/{match[2].strip('/').removesuffix('.git')}"
+        return str((checkout / url).resolve())
+    common = subprocess.run(["git", "-C", str(checkout), "rev-parse", "--git-common-dir"],
+                            capture_output=True, text=True)
+    return str((checkout / common.stdout.strip()).resolve()) if common.returncode == 0 else str(checkout)
+
+
+def real_dir(path, checkout):
+    try:
+        return (path.is_dir() and not path.is_symlink()
+                and path.resolve() == checkout.resolve() / path.relative_to(checkout))
+    except OSError:
+        return False
+
+
+def ignored_paths(checkout, paths):
+    rels = [str(p.relative_to(checkout)) for p in paths]
+    if not rels:
+        return set()
+    result = subprocess.run(["git", "-C", str(checkout), "check-ignore", "-z", "--stdin"],
+                            input="\0".join(rels) + "\0", capture_output=True, text=True)
+    return {checkout / p for p in result.stdout.split("\0") if p} if result.returncode == 0 else set()
+
+
+def xcode_derived_data(path):
+    return (not path.is_symlink() and path.is_dir() and (path / "info.plist").is_file()
+            and any((path / name).is_dir() for name in ("Build", "ModuleCache.noindex", "Index.noindex")))
+
+
+def split_build(path, reason):
+    if reason not in {"SwiftPM build output", "Xcode build output"} or path.name not in {".build", "build"}:
+        return [path]
+    if reason == "Xcode build output":
+        files = {"info.plist", "CACHEDIR.TAG", ".DS_Store"}
+        result, pending = [], [path]
+        while pending:
+            directory = pending.pop()
+            try:
+                children = list(directory.iterdir())
+            except OSError:
+                continue
+            known = [p for p in children if p.name in XCODE_DIRS and p.is_dir() and not p.is_symlink()]
+            nested = [p for p in children if p not in known and xcode_derived_data(p)]
+            if not nested and all(p in known or p.name in files for p in children):
+                result.append(directory)
+            else:
+                result += known
+                pending += nested
+        return result
+    try:
+        children = list(path.iterdir())
+    except OSError:
+        return []
+    known = [p for p in children if not p.is_symlink() and p.is_dir()
+             and (p.name in SWIFT_DIRS or re.fullmatch(r"[\w]+-(?:apple|unknown|pc)-[\w.-]+", p.name))]
+    files = {"CACHEDIR.TAG", "build.db", "build.db-journal", "workspace-state.json", "manifest.pif",
+             "debug.yaml", "release.yaml", "plugin-tools.yaml", ".DS_Store"}
+    if all(p in known or p.name in files or (p.name in {"debug", "release"} and p.is_symlink()) for p in children):
+        return [path]
+    return known
+
+
+def native_dependency_builds(modules):
+    def package_dir(p):
+        return p.is_dir() and not p.is_symlink() and not p.name.startswith(".")
+
+    try:
+        packages = [p for p in modules.iterdir() if package_dir(p)]
+        packages = [p for p in packages if not p.name.startswith("@")] + [
+            p for scope in packages if scope.name.startswith("@") for p in scope.iterdir() if package_dir(p)]
+    except OSError:
+        return []
+    result = []
+    for p in packages:
+        android = p / "android"
+        if ((p / "package.json").is_file() and not (p / ".git").exists() and not android.is_symlink()
+                and ((android / "build.gradle").is_file() or (android / "build.gradle.kts").is_file())):
+            result += [(android / name, "Android dependency build output") for name in ("build", ".cxx")
+                       if (android / name).is_dir() and not (android / name).is_symlink()]
+    return result
+
+
+def verified_dependency(path, checkout):
+    if path.name == "node_modules":
+        return any((p / "package.json").is_file() for p in path.parents if p.is_relative_to(checkout))
+    if path.name == ".venv":
+        return (path / "pyvenv.cfg").is_file()
+    return True
+
+
+def pytest_artifacts(checkout):
     found = []
-    while queue:
-        checkout = queue.pop()
-        artifacts, nested = find_checkout_artifacts(checkout)
-        queue += nested
-        idle_checkout = (now - last_git_activity(checkout)).days >= stale_days
-        builds = [] if idle_checkout else [(p, r) for p, r in artifacts if r.endswith("build output")]
-        candidates = untracked(checkout, builds + ignored_cache_dir(checkout))
-        found += [(checkout, path, touched) for path, _ in candidates
-                  if (now - (touched := last_touched(path))).days >= build_days]
-    sizes = sizes_of(path for _, path, _ in found)
-    checkouts = sorted({c for c, _, _ in found})
-    return [
-        {"path": c, "dirs": [{"path": p, "touched": t, "size": sizes.get(str(p), 0)} for cc, p, t in found if cc == c]}
-        for c in checkouts
-    ]
+    for relative in (".cache/tmp", ".local/tmp", ".tmp", "tmp"):
+        parent = checkout / relative
+        if not real_dir(parent, checkout):
+            continue
+        for root in parent.glob("pytest-of-*"):
+            if not real_dir(root, checkout):
+                continue
+            try:
+                children = [p for p in root.iterdir() if real_dir(p, checkout)]
+            except OSError:
+                continue
+            runs = sorted((p for p in children if re.fullmatch(r"pytest-\d+", p.name)),
+                          key=lambda p: int(p.name.split("-")[1]))
+            current = (root / "pytest-current").resolve() if (root / "pytest-current").is_symlink() else None
+            found += [(p, "discarded pytest temporary directory", True) for p in children if p.name.startswith("garbage-")]
+            found += [(p, "older pytest temporary run", p in runs[:-3]) for p in runs if p.resolve() != current]
+    return found
 
 
-def processes_by_cwd():
-    out = subprocess.run(["lsof", "-d", "cwd", "-Fcn"], capture_output=True, text=True).stdout
+def checkout_candidates(checkout, artifacts, categories):
+    candidates = []
+    for path, reason in artifacts:
+        if path.name in DEPENDENCY_DIRS or (path.name == "cache" and path.parent.name == ".yarn"):
+            if "idle-checkouts" in categories:
+                candidates.append((path, "idle-checkouts", reason, verified_dependency(path, checkout), False))
+            if path.name == "node_modules" and "stale-builds" in categories:
+                candidates += [(p, "stale-builds", r, True, False) for p, r in native_dependency_builds(path)]
+        elif "stale-builds" in categories:
+            candidates += [(p, "stale-builds", reason, True, False) for p in split_build(path, reason)]
+    if "stale-builds" in categories:
+        cache_paths = [checkout / relative for relative in LOCAL_CACHES if real_dir(checkout / relative, checkout)]
+        tests = pytest_artifacts(checkout)
+        ignored = ignored_paths(checkout, [*cache_paths, *(p for p, _, _ in tests)])
+        candidates += [(p, "stale-builds", "project-local tool cache", True, False) for p in cache_paths if p in ignored]
+        candidates += [(p, "stale-builds", reason, True, obsolete) for p, reason, obsolete in tests if p in ignored]
+        cache = checkout / ".cache"
+        if not any(p.is_relative_to(cache) for p, _, _, _, _ in candidates):
+            candidates += [(p, "stale-builds", reason, False, False) for p, reason in ignored_cache_dir(checkout)]
+    return candidates
+
+
+def artifact_activity(path, category, checkout, obsolete):
+    touched = mtime(path) if obsolete else last_touched(path, depth=2)
+    return max(touched, last_git_activity(checkout)) if category == "idle-checkouts" and checkout else touched
+
+
+def collect_workspace_artifacts(workspace, categories):
+    candidates = {}
+    if {"idle-checkouts", "stale-builds"} & categories:
+        queue = find_checkouts(workspace)
+        visited = set()
+        while queue:
+            checkout = queue.pop()
+            if checkout in visited:
+                continue
+            visited.add(checkout)
+            artifacts, nested = find_checkout_artifacts(checkout)
+            queue += nested
+            candidates[checkout] = checkout_candidates(checkout, artifacts, categories)
+    if "rust-targets" in categories:
+        for target in find_rust_targets(workspace):
+            checkout = checkout_of(target)
+            orphan = checkout is None and not (target.parent / "Cargo.toml").is_file()
+            candidates.setdefault(checkout, []).append((target, "rust-targets", "Rust build output",
+                                                        checkout is not None or orphan, orphan))
+    found = []
+    for checkout, dirs in candidates.items():
+        paths = {p for p, _, _, _, _ in dirs}
+        if checkout is not None:
+            real = [(p, "") for p in paths if real_dir(p, checkout)]
+            paths = {p for p, _ in untracked(checkout, real)}
+        if not paths:
+            continue
+        repository = repository_identity(checkout) if checkout is not None else None
+        for p, category, reason, automatic, obsolete in dirs:
+            if p not in paths:
+                continue
+            try:
+                touched = artifact_activity(p, category, checkout, obsolete)
+            except OSError:
+                continue
+            if (category == "idle-checkouts" and p.is_relative_to(workspace)
+                    and p.relative_to(workspace).parts[0] in {"_external", "_scratch"}):
+                automatic = False
+            found.append(WorkspaceArtifact(p, checkout, category, reason, touched, repository, automatic, obsolete))
+    return found
+
+
+def processes_by_path(workspace, all_files=False):
+    fields = ["lsof", "-nP", "-Fcn"] if all_files else ["lsof", "-nP", "-d", "cwd,txt", "-Fcn"]
+    out = subprocess.run(fields, capture_output=True, text=True)
+    if out.returncode != 0 and not out.stdout:
+        raise RuntimeError(f"could not inspect processes using {workspace}")
     procs, cmd = [], None
-    for line in out.splitlines():
+    for line in out.stdout.splitlines():
         if line.startswith("c"):
             cmd = line[1:]
-        elif line.startswith("n") and cmd:
+        elif line.startswith("n") and cmd and under(line[1:], workspace):
             procs.append((cmd, line[1:]))
     return procs
 
 
+def linked_tool_paths(workspace, path_dirs):
+    workspace = workspace.resolve()
+    references = set()
+    for folder in map(Path, path_dirs):
+        try:
+            paths = [folder, *(p for p in folder.iterdir() if p.is_symlink())]
+        except OSError:
+            continue
+        for path in paths:
+            try:
+                target = path.resolve()
+            except (OSError, RuntimeError):
+                continue
+            if target.is_relative_to(workspace):
+                references.add(("PATH link", str(target)))
+    return sorted(references)
+
+
 def gradle_versions_in_use(workspace, max_depth=7):
-    skip = {".git", "node_modules", "Pods", "build", "target", ".build", ".venv", "venv", "dist", ".gradle", ".cxx"}
     found = set()
     for root, dirs, files in os.walk(workspace):
         if "gradle-wrapper.properties" in files:
             text = (Path(root) / "gradle-wrapper.properties").read_text(errors="replace")
             found |= set(re.findall(r"gradle-(\d+\.\d+(?:\.\d+)?(?:-[\w.-]+?)?)-(?:bin|all)\.zip", text))
         depth = len(Path(root).relative_to(workspace).parts)
-        dirs[:] = [] if depth >= max_depth else [d for d in dirs if d not in skip]
+        dirs[:] = [] if depth >= max_depth else source_dirs(Path(root), dirs)
     return found
 
 
@@ -575,7 +793,6 @@ def collect_package_caches(workspace):
 
 def scan(categories, workspace, now, stale_days, build_days):
     items = []
-    procs = processes_by_cwd() if {"idle-checkouts", "stale-builds"} & categories else []
     if {"simulators", "runtimes"} & categories:
         devices, runtimes = collect_simulators(workspace, now, stale_days)
         items += devices if "simulators" in categories else []
@@ -584,15 +801,15 @@ def scan(categories, workspace, now, stale_days, build_days):
         items += classify_derived_data(collect_derived_data(), now, stale_days)
     if "device-support" in categories:
         items += classify_device_support(collect_device_support())
-    if "rust-targets" in categories and workspace.is_dir():
-        items += classify_rust_targets(collect_rust_targets(workspace), now, build_days)
     if "archive-artifacts" in categories and (workspace / "_archive").is_dir():
-        items += classify_archive_artifacts(collect_archive_artifacts(workspace / "_archive"))
-    if "idle-checkouts" in categories and workspace.is_dir():
-        items += classify_idle_checkouts(collect_idle_checkouts(workspace, now, stale_days), now, stale_days, procs)
-    if "stale-builds" in categories and workspace.is_dir():
-        entries = collect_stale_builds(workspace, now, stale_days, build_days)
-        items += classify_stale_builds(entries, now, build_days, procs)
+        entries = collect_archive_artifacts(workspace / "_archive", now, build_days)
+        procs = processes_by_path(workspace, all_files=True) + linked_tool_paths(workspace, os.get_exec_path())
+        items += classify_archive_artifacts(entries, now, build_days, procs)
+    workspace_categories = categories & {"rust-targets", "idle-checkouts", "stale-builds"}
+    if workspace_categories and workspace.is_dir():
+        artifacts = collect_workspace_artifacts(workspace, workspace_categories)
+        procs = processes_by_path(workspace, all_files=True) + linked_tool_paths(workspace, os.get_exec_path())
+        items += classify_workspace_artifacts(artifacts, now, build_days, procs)
     if "package-caches" in categories:
         items += classify_package_caches(**collect_package_caches(workspace))
     return items
@@ -623,9 +840,49 @@ def make_parent_writable(func, path, exc):
     func(path)
 
 
+def make_tree_writable(path):
+    pending = [Path(path)]
+    while pending:
+        directory = pending.pop()
+        mode = directory.lstat().st_mode
+        if not stat.S_ISDIR(mode):
+            continue
+        if mode & stat.S_IRWXU != stat.S_IRWXU:
+            os.chmod(directory, mode | stat.S_IRWXU, follow_symlinks=False)
+        with os.scandir(directory) as entries:
+            pending += [Path(e.path) for e in entries if e.is_dir(follow_symlinks=False)]
+
+
 def remove_tree(path):
     handler = {"onexc": make_parent_writable} if sys.version_info >= (3, 12) else {"onerror": make_parent_writable}
-    shutil.rmtree(path, **handler)
+    try:
+        shutil.rmtree(path, **handler)
+    except PermissionError:
+        make_tree_writable(path)
+        shutil.rmtree(path, **handler)
+
+
+def remove_workspace_tree(path, category=None, touched=None, obsolete=False):
+    path = Path(path)
+    if not path.exists() and not path.is_symlink():
+        return
+    checkout = checkout_of(path)
+    if not path.is_dir() or path.is_symlink() or (checkout is not None and not real_dir(path, checkout)):
+        raise ValueError(f"artifact path changed: {path}")
+    if checkout is not None and not untracked(checkout, [(path, "")]):
+        raise ValueError(f"artifact now contains tracked files: {path}")
+    if touched and artifact_activity(path, category, checkout, obsolete) > dt.datetime.fromisoformat(touched):
+        raise ValueError(f"artifact changed since scan: {path}")
+    holding = Path(tempfile.mkdtemp(prefix=".disk-cleanup-", dir=path.parent))
+    try:
+        path.rename(holding / path.name)
+    except OSError:
+        holding.rmdir()
+        raise
+    try:
+        remove_tree(holding)
+    except OSError as exc:
+        raise OSError(f"cleanup incomplete, generated files remain under {holding}: {exc}") from exc
 
 
 def delete(item):
@@ -638,6 +895,8 @@ def delete(item):
     elif item.kind == "paths":
         for path in item.target:
             remove_tree(path)
+    elif item.category in {"rust-targets", "stale-builds", "idle-checkouts", "archive-artifacts"}:
+        remove_workspace_tree(item.target, item.category, item.touched, item.obsolete)
     else:
         remove_tree(item.target)
 
@@ -660,10 +919,11 @@ def main():
                     help="also delete the REVIEW item with this label, as printed (repeatable)")
     ap.add_argument("--only", default=",".join(CATEGORIES), help=f"comma list from: {', '.join(CATEGORIES)}")
     ap.add_argument("--days", type=int, default=30,
-                    help="idle days before a runtime, DerivedData or checkout is stale (default 30)")
+                    help="idle days before a runtime or global DerivedData is stale (default 30)")
     ap.add_argument("--build-days", type=int, default=7,
-                    help="days untouched before build output or a Rust target is stale (default 7)")
+                    help="days untouched before unique workspace artifacts or idle dependencies are stale (default 7)")
     ap.add_argument("--workspace", type=Path, default=HOME / "wrksp", help="root holding project checkouts")
+    ap.add_argument("--background", action="store_true", help="lower I/O priority for an unattended scan")
     args = ap.parse_args()
 
     categories = set(args.only.split(","))
@@ -671,10 +931,10 @@ def main():
     if unknown:
         ap.error(f"unknown category: {', '.join(sorted(unknown))}")
 
-    if shutil.which("taskpolicy"):
+    if args.background and shutil.which("taskpolicy"):
         subprocess.run(["taskpolicy", "-b", "-p", str(os.getpid())], capture_output=True)
-    items = scan(categories, args.workspace.expanduser(), dt.datetime.now(dt.timezone.utc), args.days,
-                 args.build_days)
+    workspace = args.workspace.expanduser().resolve()
+    items = scan(categories, workspace, dt.datetime.now(dt.timezone.utc), args.days, args.build_days)
     print(report(items))
     chosen, unmatched = select_items(items, args.apply, set(args.apply_review))
     if unmatched:
@@ -685,10 +945,19 @@ def main():
 
     before = free_space()
     failures = []
+    linked = linked_tool_paths(workspace, os.get_exec_path())
     for item in chosen:
         try:
+            if item.category in {"rust-targets", "stale-builds", "idle-checkouts", "archive-artifacts"} and item.kind == "path":
+                path = Path(item.target)
+                procs = processes_by_path(workspace) + linked
+                artifact = WorkspaceArtifact(path, checkout_of(path), item.category, item.reason, dt.datetime.now(dt.timezone.utc))
+                if (item.action == "DELETE" and artifact_users(artifact, procs)
+                        or any(under(p, path) for _, p in procs)):
+                    print(f"KEPT {item.label}: now in use", flush=True)
+                    continue
             delete(item)
-        except (subprocess.CalledProcessError, OSError) as e:
+        except (subprocess.CalledProcessError, OSError, ValueError, RuntimeError) as e:
             failures.append(f"{item.label}: {getattr(e, 'stderr', '') or e}")
     print(f"\nfree space: {human(before)} -> {human(free_space())}")
     print("runtime deletes finish in the background; their space appears later.")

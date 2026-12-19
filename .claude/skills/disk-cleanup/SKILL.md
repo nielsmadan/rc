@@ -1,27 +1,45 @@
 ---
 name: disk-cleanup
-description: Scan this Mac for obsolete developer leftovers and reclaim disk space — iOS simulators that cannot boot or whose checkout is gone, superseded simulator runtimes, Xcode DerivedData for deleted projects, outdated iOS DeviceSupport, stale Rust target dirs, build output and git-ignored .cache scratch left untouched for a week in active checkouts, regenerable dependencies and build output in archived projects and in checkouts idle for a month, and oversized npm, Yarn, uv, pnpm and Gradle caches. Use when the user says "disk is full", "free up disk space", "reclaim space", "clean up caches", "clean up leftovers", "obsolete simulators", "DerivedData is huge", or a tool fails for lack of free space. Do NOT use for memory or CPU pressure (see docs/machine-triage.md).
+description: Scan this Mac for obsolete developer leftovers and reclaim disk space — stale or duplicated Rust, Xcode, SwiftPM and Android build output in workspace checkouts, project-local tool caches, discarded pytest runs, idle dependencies, archived artifacts, obsolete iOS simulators and runtimes, Xcode DerivedData and DeviceSupport, and oversized npm, Yarn, uv, pnpm and Gradle caches. Retain recent unique artifacts, persistent data and currently used builds. Use when the user says "disk is full", "free up disk space", "reclaim space", "clean up caches", "clean up leftovers", "obsolete simulators", "DerivedData is huge", or a tool fails for lack of free space. Do NOT use for memory or CPU pressure (see docs/machine-triage.md).
 ---
 
 # Disk Cleanup
 
-One script scans every category earlier cleanups covered and sorts each finding into
-**DELETE** (provably obsolete or regenerable) or **REVIEW** (live but idle; the user decides).
+The script sorts candidates into **DELETE** (verified obsolete or regenerable and idle) and
+**REVIEW** (active checkout or mixed scratch requiring judgment). It uses seven days as the
+default age threshold for workspace artifacts and finds copies across checkouts of the same repository.
 
 ## Instructions
 
 ### Step 1: Dry run
 
 ```bash
-python3 .claude/skills/disk-cleanup/scripts/disk_cleanup.py
+timeout 1800 python3 .claude/skills/disk-cleanup/scripts/disk_cleanup.py
 ```
 
-It takes several minutes, mostly `du` over the idle checkouts' `node_modules`; run it with a
-`timeout 1800`. It lowers itself to background priority (`taskpolicy -b`), so it does not slow
-other sessions on a loaded machine; expect it to take longer then. Narrow it with
-`--only simulators,runtimes,derived-data,device-support,rust-targets,archive-artifacts,idle-checkouts,stale-builds,package-caches`;
-`--days N` sets the idle threshold for runtimes, DerivedData and checkouts (default 30), and
-`--build-days N` the one for build output (default 7). Also run `df -h ~ | tail -1` to record free space beforehand.
+For workspace-only cleanup, use the targeted scan. It prunes dependency/cache trees during
+discovery and measures eligible paths, including nested native builds and managed worktrees.
+Use `--workspace PATH` for one project or checkout. A large candidate can still take time to measure.
+
+```bash
+df -h ~
+timeout 900 python3 .claude/skills/disk-cleanup/scripts/disk_cleanup.py --only rust-targets,stale-builds,idle-checkouts,archive-artifacts
+```
+
+`--only` accepts any combination of `simulators,runtimes,derived-data,device-support,rust-targets,archive-artifacts,idle-checkouts,stale-builds,package-caches`.
+`--days N` governs obsolete runtimes and global DerivedData (default 30); `--build-days N`
+governs unique workspace build output, caches and idle dependencies (default 7). Interactive
+scans run at normal priority; `--background` uses `taskpolicy -b` for unattended scans. For a folder size audit, use `du -k -x -d 3 ~/wrksp` and
+keep its measurements for the targeted checks; avoid repeating a whole-workspace measurement.
+
+Workspace candidates report their measured sizes and age in days. Age uses the newest modification
+timestamp found at the root and two levels down; dependencies also take the checkout's Git activity
+into account. A recent unique artifact stays. For duplicates, the same relative generated path in
+checkouts of the same Git origin (SSH and HTTPS normalized, or a shared Git worktree repository)
+qualifies an older copy even within the week. The newest copy stays if recent. These copies are
+replaceable builds and installs; their contents may differ with the checkout's revision and configuration.
+Active checkouts, PATH-linked tools and open artifact paths reach REVIEW. The script checks that
+selected directories contain no tracked files, and skips symlinks.
 
 The rules behind each verdict:
 
@@ -31,42 +49,49 @@ The rules behind each verdict:
 | runtimes | no surviving simulator uses it, a newer runtime of the same major version is installed, and it is unused for `--days` | the newest runtime of each major, e.g. iOS 18.5 kept as the old-OS test target |
 | derived-data | `info.plist` missing, or its `WorkspacePath` no longer exists | Xcode's shared `*.noindex` and `SDKExplicitPrecompiledModules`; live projects only reach REVIEW (idle and over 5 GB) |
 | device-support | an older OS folder for a device model that has a newer one | the newest folder per model |
-| rust-targets | `target/` with no `Cargo.toml` beside it | live checkouts only reach REVIEW (not built for `--build-days` and over 1 GB) |
-| archive-artifacts | under `~/wrksp/_archive`: `node_modules`, `Pods` beside a `Podfile`, `build` or `.cxx` beside a `build.gradle(.kts)`, `build` beside an `.xcodeproj`/`.xcworkspace`, `build` or `.dart_tool` beside a `pubspec.yaml`, `.build` beside a `Package.swift`, `.gradle`, `.yarn/cache`, `.next`, `.venv` | anything outside `_archive`; other `build` dirs (PHP `vendor/**/build` holds code, PlatformIO `.pio/build`); `.git` |
-| idle-checkouts | never: a git checkout under `~/wrksp` with no git activity and no artifact touched for `--days`, holding over 1 GB of the archive-artifacts dirs, reaches REVIEW as one item | dirs holding git-tracked files (committed `.yarn/cache` or `Pods`); `target/` (rust-targets owns it); `_archive`. A nested repo, submodule or worktree inside an idle checkout is judged as its own checkout, by its own git activity and tracked files |
-| stale-builds | never: in any checkout under `~/wrksp`, the build-output dirs from the archive-artifacts list (Xcode, Gradle, `.cxx`, Flutter, SwiftPM `.build`, `.next`) and a git-ignored `.cache` at the checkout root, each untouched for `--build-days`, reach REVIEW as one `builds:<checkout>` item when they total over 1 GB | dependencies (`node_modules`, `Pods`, `.venv`); a `.cache` git does not ignore; git-tracked files; `target/` (rust-targets owns it); in a checkout idle for `--days`, everything but `.cache` (idle-checkouts owns it). "Untouched" reads modification times three levels down, so it can miss a recent write deeper in |
+| rust-targets | an idle `target/` with `CACHEDIR.TAG`, stale or duplicated, including nested Tauri projects and `.gc/worktrees`; orphaned caches without a living checkout or manifest | recent unique targets and tracked files; in-use and unverified non-Git live projects reach REVIEW |
+| archive-artifacts | under `~/wrksp/_archive`: stale, idle, regenerable `node_modules`, `Pods`, Python environments, Gradle/Android, Xcode, Flutter, SwiftPM, Yarn and Next.js outputs | recent unique artifacts, tracked and unrelated source/data, mixed review evidence inside build folders |
+| idle-checkouts | idle, stale or duplicated dependency installs (`node_modules`, `Pods`, `.venv`, `.yarn/cache`) of at least 100 MiB | recent unique dependencies, tracked dependencies, active checkouts, external and scratch tooling installs (REVIEW); nested repositories and worktrees are judged separately |
+| stale-builds | idle, stale or duplicated generated build/cache directories of at least 100 MiB: Gradle/`.cxx`, Xcode including separate nested DerivedData (`dd`, `qa-dd`, etc.) and module caches, SwiftPM, Flutter, Next.js, Android builds inside real `node_modules` packages, and recognized Git-ignored project-local Go/Cargo/Bun/UV caches. Discarded `pytest-of-*/garbage-*` and older repeated pytest runs qualify regardless of age | recent unique build output, tracked files, mixed `.cache` contents, persistent `.local/postgres`, `.local/minio`, `.local/mailpit`, and arbitrary review evidence such as `.build/release-review`. Mixed SwiftPM and Xcode folders are split into recognized generated subdirs. The `pytest-current` target stays, as do the three newest runs while recent. Active and mixed scratch candidates reach REVIEW |
 | package-caches | npm cache, Yarn 1 cache, `uv cache prune`, `pnpm store prune` per store, each over 1 GB; a pnpm store layout older than the current one; a Gradle version's `caches/<v>` and `wrapper/dists` when no `gradle-wrapper.properties` under `~/wrksp` names it | Yarn Berry's global cache (Plug'n'Play installs run from it); Gradle's shared `modules-2` and `jars-*`; every Gradle version when the scan finds no wrapper at all |
 
 ### Step 2: Sanity-check the DELETE list
 
-Read every DELETE line before applying. If a reason looks wrong for this machine, such as a
-checkout that lives outside `~/wrksp`, rerun with `--workspace PATH` or `--only` to exclude that
-category. Never delete an item by hand that the script did not list.
+Read every DELETE line before applying. If a reason looks wrong for this machine, rerun with
+`--workspace PATH` or `--only`. Check the ages and the path of the newer copy for recent duplicates.
+If a whole dependency directory covers nested native build paths, use `--only stale-builds` to
+review the smaller build-only cleanup. Check tool wrappers that invoke a checkout's interpreter
+and preserve dependencies in nested checkouts used by a running parent session. Inspect the contents of mixed scratch REVIEW items; they
+may contain reports, notes, test evidence, or source snapshots. Never remove a whole mixed `.cache`,
+`.local`, or `.build` tree based on its size alone. Apply only items the script lists.
 
 ### Step 3: Apply
 
-When the user asked for a cleanup, applying the DELETE list is authorized:
+When the user asked for a cleanup, applying the verified DELETE list is authorized:
 
 ```bash
-python3 .claude/skills/disk-cleanup/scripts/disk_cleanup.py --apply
+timeout 1800 python3 .claude/skills/disk-cleanup/scripts/disk_cleanup.py --apply
 ```
 
 It prints free space before and after, and lists any failure on stderr with a non-zero exit.
-`--apply` never deletes REVIEW items. List those with sizes and ask; delete only the ones the
-user names, by passing each printed label to `--apply-review LABEL` (repeatable, works with or
-without `--apply`; add `--only` with the item's category to skip the other scans). An idle
-checkout's or stale build's item deletes all of its listed dirs; the next install or build there
-restores them. A `.cache` can hold an agent's notes and logs besides caches, so name what is in
-it before asking.
+`--apply` never deletes REVIEW items. Use repeatable `--apply-review LABEL` for explicitly
+authorized REVIEW items, with `--only` and `--workspace` to scope the rescan. When the user
+authorizes old build-only cleanup in active checkouts, verify that the specific artifact is unused
+and that no compiler or test runner is working in the checkout before selecting it. Prefer old
+inactive DerivedData and native compiler output; preserve dependencies and recent active builds.
+For example, an old FlowLab `ios/build/dd` can be removed independently of its current build,
+and pytest `garbage-*` directories can be cleaned after checking for a running pytest process.
 
-A checkout item ending `in use by …` has processes whose working directory is inside it. Idle
-shells are harmless; for an agent or build tool, say which one and let the user decide, since
-deleting under a running build breaks it.
+Workspace items are renamed within their parent before removal, so a later build creating the
+original directory can use its fresh output. The apply step checks for recent changes, tracked files
+and live use again. The next install or build regenerates the selected caches.
 
 ### Step 4: Report
 
-Give free space before and after, and a per-category count and size of what was deleted.
-Then give the REVIEW list as a question. Runtime deletes finish in the background (`simctl
+Give free space before and after, and a per-category count and measured size of what was deleted.
+Mention large recent unique artifacts, active checkouts and mixed evidence kept for review.
+Filesystem free-space change can differ from directory allocations because of shared blocks and
+concurrent activity. Runtime deletes finish in the background (`simctl
 runtime list` shows `Deleting`), sometimes not until a reboot, so report their size as still
 pending. The `uv cache prune` and `pnpm store prune` items list the whole cache's size but free
 only its unused part, so report the free-space change rather than the DELETE total.
@@ -79,6 +104,13 @@ only its unused part, so report the free-space change rather than the DELETE tot
    2 DeviceSupport folders (11 GB), 1 REVIEW DerivedData of 6 GB.
 2. All DELETE reasons check out, so run `--apply`. Free space goes 155 → 197 GiB, with runtimes still pending.
 3. Report, and ask whether the idle FlowLab DerivedData (6.3 GB, 33 days) can go.
+
+### Example: "clear workspace build caches older than a week, including duplicates"
+
+1. Scan `rust-targets,stale-builds,idle-checkouts`. Inspect the age and equivalent path in another
+   checkout for each recent duplicate; protect recent unique and active artifacts.
+2. Apply idle DELETE candidates. Inspect large REVIEW items for active build processes and mixed
+   data, and apply only authorized unused generated directories. Report actual space reclaimed.
 
 ### Example: "just look, don't delete anything"
 
@@ -94,7 +126,8 @@ with `--only derived-data,device-support,rust-targets` and tell the user.
 ### `Permission denied` deleting a Go or other module cache
 
 Go and some other tools make their module caches read-only. The script makes the parent dir
-writable and retries, so this only appears when deleting by hand: `chmod -R u+w <dir>` first.
+writable and retries. For inaccessible directories left by tests, it restores owner access inside
+the already selected tree without following symlinks and retries removal.
 
 ### A runtime stays in `Deleting`
 

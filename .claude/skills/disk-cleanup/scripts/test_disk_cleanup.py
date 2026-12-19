@@ -1,8 +1,10 @@
 import datetime as dt
+import os
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import disk_cleanup as dc
 
@@ -42,41 +44,64 @@ class GradleVersionTest(unittest.TestCase):
         self.assertEqual([dc.gradle_version(n) for n in ("modules-2", "jars-9", "build-cache-1")], [None] * 3)
 
 
-class ClassifyIdleCheckoutsTest(unittest.TestCase):
-    def entry(self, idle_days, size):
-        return {"path": Path("/w/app1"), "size": size, "last_activity": days_ago(idle_days),
-                "artifacts": [(Path("/w/app1/node_modules"), "npm"), (Path("/w/app1/a/node_modules"), "npm"),
-                              (Path("/w/app1/android/build"), "gradle")]}
+class ClassifyWorkspaceArtifactsTest(unittest.TestCase):
+    def artifact(self, age, checkout="app1", relative="target", repository="app", category="rust-targets",
+                 automatic=True, obsolete=False):
+        root = Path("/w") / checkout
+        return dc.WorkspaceArtifact(root / relative, root, category, "generated output", days_ago(age),
+                                    repository, automatic, obsolete)
 
-    def test_idle_large_checkout_is_review_with_all_paths(self):
-        [item] = dc.classify_idle_checkouts([self.entry(45, 2 * GB)], NOW, 30)
-        self.assertEqual((item.action, item.kind, item.label), ("REVIEW", "paths", "/w/app1"))
-        self.assertEqual(item.target, ("/w/app1/node_modules", "/w/app1/a/node_modules", "/w/app1/android/build"))
-        self.assertEqual(item.reason, "idle 45 days: node_modules x2, build")
+    def classify(self, entries, procs=(), size=GB):
+        return dc.classify_workspace_artifacts(entries, NOW, 7, procs, lambda paths: {str(p): size for p in paths})
 
-    def test_recent_or_small_checkouts_are_not_listed(self):
-        self.assertEqual(dc.classify_idle_checkouts([self.entry(10, 2 * GB), self.entry(45, GB // 2)], NOW, 30), [])
+    def test_old_idle_generated_output_is_deletable(self):
+        artifact = self.artifact(8)
+        [item] = self.classify([artifact], [("zsh", "/w/app1")])
+        self.assertEqual((item.action, item.target, item.size, item.reason),
+                         ("DELETE", str(artifact.path), GB, "generated output, untouched 8 days"))
 
+    def test_recent_unique_output_is_kept_and_older_duplicate_is_listed(self):
+        older = self.artifact(3)
+        newer = self.artifact(1, checkout="app2")
+        unrelated = self.artifact(2, checkout="other", repository="other")
+        [item] = self.classify([newer, unrelated, older])
+        self.assertEqual((item.action, item.target), ("DELETE", str(older.path)))
+        self.assertIn("another copy at /w/app2/target", item.reason)
 
-class ClassifyStaleBuildsTest(unittest.TestCase):
-    def entry(self, *dirs):
-        return {"path": Path("/w/app1"), "dirs": [{"path": Path(p), "touched": days_ago(d), "size": s}
-                                                  for p, d, s in dirs]}
+    def test_recent_unique_dependencies_are_kept(self):
+        recent = self.artifact(2, relative="node_modules", category="idle-checkouts")
+        stale = self.artifact(8, relative="ios/Pods", category="idle-checkouts")
+        [item] = self.classify([recent, stale])
+        self.assertEqual(item.target, str(stale.path))
 
-    def test_untouched_build_dirs_are_one_review_item(self):
-        e = self.entry(("/w/app1/.build", 12, GB), ("/w/app1/.cache", 9, GB), ("/w/app1/ios/build", 2, 5 * GB))
-        [item] = dc.classify_stale_builds([e], NOW, 7)
-        self.assertEqual((item.action, item.label, item.size), ("REVIEW", "builds:/w/app1", 2 * GB))
-        self.assertEqual(item.target, ("/w/app1/.build", "/w/app1/.cache"))
-        self.assertEqual(item.reason, "untouched 9+ days: .build, .cache")
+    def test_active_checkout_and_open_artifact_require_review(self):
+        artifact = self.artifact(12)
+        procs = [("zsh", "/w/app1"), ("codex", "/w/app1"), ("vim", "/w/app10"), ("app", "/w/app1/target/debug/app")]
+        [item] = self.classify([artifact], procs)
+        self.assertEqual(item.action, "REVIEW")
+        self.assertIn("in use by codex, app", item.reason)
 
-    def test_small_stale_total_is_not_listed(self):
-        self.assertEqual(dc.classify_stale_builds([self.entry(("/w/app1/.build", 12, GB // 2))], NOW, 7), [])
+    def test_mixed_scratch_requires_review(self):
+        artifact = self.artifact(12, relative=".cache", category="stale-builds", automatic=False)
+        [item] = self.classify([artifact])
+        self.assertEqual(item.action, "REVIEW")
 
-    def test_processes_working_in_the_checkout_are_named(self):
-        procs = [("zsh", "/w/app1"), ("zsh", "/w/app1/ios"), ("codex", "/w/app1"), ("vim", "/w/app10")]
-        [item] = dc.classify_stale_builds([self.entry(("/w/app1/.build", 12, 2 * GB))], NOW, 7, procs)
-        self.assertEqual(item.reason, "untouched 12+ days: .build; in use by zsh x2, codex")
+    def test_discarded_pytest_directory_is_eligible_even_when_recent_and_small(self):
+        artifact = self.artifact(1, relative=".cache/tmp/pytest-of-user/garbage-1", category="stale-builds", obsolete=True)
+        [item] = self.classify([artifact], size=1)
+        self.assertEqual((item.action, item.target), ("DELETE", str(artifact.path)))
+
+    def test_eligible_dependency_parent_covers_nested_build_dir(self):
+        parent = self.artifact(8, relative="node_modules", category="idle-checkouts")
+        nested = self.artifact(8, relative="node_modules/react-native/android/build", category="stale-builds")
+        [item] = self.classify([parent, nested])
+        self.assertEqual(item.target, str(parent.path))
+
+    def test_active_dependency_parent_yields_to_specific_build_review(self):
+        parent = self.artifact(8, relative="node_modules", category="idle-checkouts")
+        nested = self.artifact(8, relative="node_modules/react-native/android/build", category="stale-builds")
+        [item] = self.classify([parent, nested], [("codex", "/w/app1")])
+        self.assertEqual((item.action, item.target), ("REVIEW", str(nested.path)))
 
 
 class ClassifyPackageCachesTest(unittest.TestCase):
@@ -153,9 +178,8 @@ class CheckoutScanTest(unittest.TestCase):
             (repo / d).mkdir(parents=True)
             (repo / d / "f").write_text("x")
         subprocess.run(["git", "-C", str(repo), "add", ".gitignore"], check=True)
-        later = dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=10)
-        [entry] = dc.collect_stale_builds(self.ws, later, 30, 7)
-        self.assertEqual(sorted(d["path"].name for d in entry["dirs"]), [".build", ".cache"])
+        artifacts = dc.collect_workspace_artifacts(self.ws, {"stale-builds"})
+        self.assertEqual(sorted((a.path.name, a.automatic) for a in artifacts), [(".build", True), (".cache", False)])
 
     def test_cache_dir_git_does_not_ignore_is_left_alone(self):
         repo = self.git_repo("proj/app1")
@@ -169,10 +193,101 @@ class CheckoutScanTest(unittest.TestCase):
             d.mkdir(parents=True)
             (d / "f").write_text("x")
         subprocess.run(["git", "-C", str(nested), "add", ".yarn/cache/f"], check=True)
-        later = dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=400)
-        entries = dc.collect_idle_checkouts(self.ws, later, 30)
-        self.assertEqual(sorted((e["path"], [p for p, _ in e["artifacts"]]) for e in entries),
-                         [(outer, [outer / "node_modules"]), (nested, [nested / "node_modules"])])
+        entries = dc.collect_workspace_artifacts(self.ws, {"idle-checkouts"})
+        self.assertEqual(sorted((a.checkout, a.path) for a in entries),
+                         [(outer, outer / "node_modules"), (nested, nested / "node_modules")])
+
+    def test_deep_rust_targets_and_managed_worktrees_are_found(self):
+        tauri = self.git_repo("all/app") / "apps/desktop/src-tauri"
+        worker = self.git_repo("cadet/city/.gc/worktrees/worker")
+        for base in (tauri, worker):
+            (base / "target").mkdir(parents=True)
+            (base / "target/CACHEDIR.TAG").write_text("cache")
+            (base / "Cargo.toml").write_text("")
+        entries = dc.collect_workspace_artifacts(self.ws, {"rust-targets"})
+        self.assertEqual({a.path for a in entries}, {tauri / "target", worker / "target"})
+
+    def test_mixed_swift_and_xcode_folders_only_list_generated_parts(self):
+        repo = self.git_repo("app/dev1")
+        (repo / "Package.swift").write_text("")
+        (repo / ".build/arm64-apple-macosx/debug").mkdir(parents=True)
+        (repo / ".build/release-review").mkdir()
+        (repo / ".build/release-review/report.md").write_text("evidence")
+        (repo / "ios/App.xcodeproj").mkdir(parents=True)
+        (repo / "ios/build/Build").mkdir(parents=True)
+        (repo / "ios/build/dd/Build").mkdir(parents=True)
+        (repo / "ios/build/dd/info.plist").write_text("")
+        (repo / "ios/build/qa-evidence").mkdir()
+        entries = dc.collect_workspace_artifacts(self.ws, {"stale-builds"})
+        self.assertEqual({a.path.relative_to(repo).as_posix() for a in entries},
+                         {".build/arm64-apple-macosx", "ios/build/Build", "ios/build/dd"})
+
+    def test_native_dependency_builds_are_discovered_without_removing_dependencies(self):
+        repo = self.git_repo("app/dev1")
+        package = repo / "node_modules/@scope/native"
+        (package / "android/build").mkdir(parents=True)
+        (package / "android/.cxx").mkdir()
+        (package / "package.json").write_text("{}")
+        (package / "android/build.gradle").write_text("")
+        entries = dc.collect_workspace_artifacts(self.ws, {"stale-builds"})
+        self.assertEqual({a.path for a in entries}, {package / "android/build", package / "android/.cxx"})
+
+    def test_local_caches_and_pytest_garbage_preserve_persistent_data_and_evidence(self):
+        repo = self.git_repo("app/dev1")
+        (repo / ".gitignore").write_text(".local/\n.cache/\n")
+        temporary = repo / ".cache/tmp/pytest-of-user"
+        for path in (repo / ".local/go-mod", repo / ".local/postgres", repo / ".local/cargo/registry",
+                     repo / ".cache/research", temporary / "garbage-123", *(temporary / f"pytest-{i}" for i in range(1, 5))):
+            path.mkdir(parents=True)
+        (temporary / "pytest-current").symlink_to(temporary / "pytest-4")
+        entries = dc.collect_workspace_artifacts(self.ws, {"stale-builds"})
+        self.assertEqual({a.path for a in entries}, {repo / ".local/go-mod", repo / ".local/cargo/registry",
+                         temporary / "garbage-123", *(temporary / f"pytest-{i}" for i in range(1, 4))})
+        self.assertEqual({a.path.name for a in entries if a.obsolete}, {"garbage-123", "pytest-1"})
+
+    def test_clones_with_ssh_and_https_origins_share_repository_identity(self):
+        one, two = self.git_repo("app/dev1"), self.git_repo("all/app")
+        for repo, url in ((one, "git@github.com:owner/app.git"), (two, "https://github.com/owner/app")):
+            subprocess.run(["git", "-C", str(repo), "config", "remote.origin.url", url], check=True)
+        self.assertEqual(dc.repository_identity(one), dc.repository_identity(two))
+
+    def test_external_tool_dependencies_require_review(self):
+        repo = self.git_repo("_external/tool")
+        (repo / "package.json").write_text("{}")
+        (repo / "node_modules").mkdir()
+        [artifact] = dc.collect_workspace_artifacts(self.ws, {"idle-checkouts"})
+        self.assertEqual((artifact.path, artifact.automatic), (repo / "node_modules", False))
+
+    def test_path_symlink_protects_its_generated_install(self):
+        repo = self.git_repo("app/dev1").resolve()
+        venv = repo / ".venv"
+        (venv / "bin").mkdir(parents=True)
+        tool = venv / "bin/tool"
+        tool.write_text("exec")
+        bin_dir = self.ws / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "tool").symlink_to(tool)
+        artifact = dc.WorkspaceArtifact(venv, repo, "idle-checkouts", "Python virtualenv", days_ago(10))
+        refs = dc.linked_tool_paths(self.ws, [str(bin_dir)])
+        [item] = dc.classify_workspace_artifacts([artifact], NOW, 7, refs, lambda paths: {str(p): GB for p in paths})
+        self.assertEqual(item.action, "REVIEW")
+        self.assertIn("PATH link", item.reason)
+
+    def test_archive_recent_unique_dependency_install_is_retained(self):
+        repo = self.git_repo("_archive/project")
+        now = dt.datetime.now(dt.timezone.utc)
+        old = repo / "old/node_modules"
+        recent = repo / "recent/node_modules"
+        for directory in (old, recent):
+            directory.mkdir(parents=True)
+            (directory.parent / "package.json").write_text("{}")
+            (directory / "dependency").write_text("x")
+        stamp = (now - dt.timedelta(days=10)).timestamp()
+        for path in (old / "dependency", old):
+            os.utime(path, (stamp, stamp))
+        entries = dc.collect_archive_artifacts(self.ws / "_archive", now, 7)
+        [item] = dc.classify_archive_artifacts(entries, now, 7)
+        self.assertEqual((item.action, item.target), ("DELETE", str(old)))
 
 
 def item(action, label, kind="path", target="/t"):
@@ -218,6 +333,40 @@ class ReportAndDeleteTest(unittest.TestCase):
             locked.chmod(0o555)
             dc.delete(item("DELETE", "g", "path", str(Path(tmp) / "go")))
             self.assertFalse((Path(tmp) / "go").exists())
+
+    def test_delete_removes_inaccessible_generated_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            locked = Path(tmp) / "garbage" / "locked"
+            locked.mkdir(parents=True)
+            (locked / "file").write_text("x")
+            locked.chmod(0)
+            dc.remove_tree(Path(tmp) / "garbage")
+            self.assertFalse((Path(tmp) / "garbage").exists())
+
+    def test_workspace_rename_preserves_new_build_created_during_removal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "target"
+            target.mkdir()
+            (target / "old").write_text("old")
+            remove = dc.remove_tree
+
+            def rebuild(holding):
+                target.mkdir()
+                (target / "new").write_text("new")
+                remove(holding)
+
+            with patch.object(dc, "remove_tree", rebuild):
+                dc.remove_workspace_tree(target)
+            self.assertEqual(list(target.iterdir()), [target / "new"])
+
+    def test_changed_workspace_artifact_is_retained(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "target"
+            target.mkdir()
+            (target / "output").write_text("fresh")
+            with self.assertRaisesRegex(ValueError, "artifact changed since scan"):
+                dc.remove_workspace_tree(target, "rust-targets", days_ago(10).isoformat())
+            self.assertEqual((target / "output").read_text(), "fresh")
 
 
 if __name__ == "__main__":
