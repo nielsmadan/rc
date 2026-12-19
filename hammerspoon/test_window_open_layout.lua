@@ -24,6 +24,7 @@ local fakeHs = {
   screen = { allScreens = function() return { left, right } end, watcher = { new = watcher } },
   caffeinate = { watcher = { new = watcher } },
   pathwatcher = { new = watcher },
+  distributednotifications = { new = watcher },
   hotkey = { bind = function() end },
   alert = { show = function() end },
   accessibilityState = function() return true end,

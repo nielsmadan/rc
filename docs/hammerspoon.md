@@ -41,6 +41,10 @@ hs -c 'return #hs.hotkey.getHotkeys()'                  # Hyper bindings are alw
 
 (Aside: Secure Input can also get stuck owned by a dead PID when a login-item app grabs it and quits; either way it is a per-login leak cleared by logging out.)
 
+### Showing iOS simulators
+
+Run `show-device-hub` to bring Xcode's Device Hub to the desktop as a regular foreground app. The command posts the fixed `com.nielsmadan.rc.show-device-hub` distributed notification to Hammerspoon and waits for Device Hub to activate. The listener launches only `com.apple.dt.Devices` (or the fixed DeviceHub.app bundle in Xcode). It ignores the notification's sender and payload. This lets sandboxed agents present their simulators even when LaunchServices denies their own `open` calls. Without a responding Hammerspoon instance, the command uses macOS `open` directly. Set Splashdown's machine-wide `simulator_ui_command` to the installed `show-device-hub` executable to get the same behavior from `splash start` and `splash run`.
+
 ### Per-machine config: `hammerspoon/local.lua`
 
 `MAIN_SCREEN_NAME`, `APP_PLACEMENTS`, and `WINDOW_RULES` are **not** in `init.lua` — they live in `hammerspoon/local.lua`, which is **gitignored** (each machine has its own). `init.lua` exposes the placement helpers (`centeredWithMargin`, `leftDock(width)`, `rightOf(width)`, `ladder(n, rank)`, `fill`, the `topThird`/`middleThird`/`bottomThird` and `topHalf`/`bottomHalf`/`leftHalf`/`rightHalf` family) to the local file via a `helpers` argument; the local file returns the per-machine config table.

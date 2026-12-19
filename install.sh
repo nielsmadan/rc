@@ -329,6 +329,7 @@ link check-runtimes   bin/check-runtimes ~/.local/bin/check-runtimes
 link resource-log     bin/resource-log  ~/.local/bin/resource-log
 link iterm-agent-resume bin/iterm-agent-resume ~/.local/bin/iterm-agent-resume
 link reset-juggler    bin/reset-juggler ~/.local/bin/reset-juggler
+link show-device-hub  bin/show-device-hub ~/.local/bin/show-device-hub
 
 # Loads a gui-domain LaunchAgent now. Over ssh the session is "Background", and
 # bootstrapping into gui/<uid> from there fails with error 5 even for its owner, so

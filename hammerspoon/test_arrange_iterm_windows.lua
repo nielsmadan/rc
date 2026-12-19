@@ -48,6 +48,7 @@ local fakeHs = {
   end },
   caffeinate = { watcher = { new = watcher } },
   pathwatcher = { new = watcher },
+  distributednotifications = { new = watcher },
   alert = { show = function() end },
   accessibilityState = function() return true end,
   timer = { doAfter = function() end },

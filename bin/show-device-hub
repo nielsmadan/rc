@@ -1,0 +1,39 @@
+#!/bin/bash
+# show-device-hub — activate Xcode's Device Hub in the desktop session.
+# Usage: show-device-hub
+
+set -euo pipefail
+
+if [[ $# -ne 0 ]]; then
+    sed -n '2,3s/^# //p' "$0"
+    [[ "$1" == --help || "$1" == -h ]]
+    exit
+fi
+
+if [[ "$(/usr/bin/osascript -l JavaScript <<'JXA'
+ObjC.import("AppKit");
+
+function run() {
+    if (Number($.NSRunningApplication.runningApplicationsWithBundleIdentifier("org.hammerspoon.Hammerspoon").count) === 0) {
+        return "unavailable";
+    }
+    $.NSDistributedNotificationCenter.defaultCenter.postNotificationNameObject("com.nielsmadan.rc.show-device-hub", "");
+    for (let attempt = 0; attempt < 100; attempt++) {
+        const apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier("com.apple.dt.Devices");
+        if (apps.count > 0) {
+            const hub = apps.objectAtIndex(0);
+            if (Number(hub.activationPolicy) === 0 && !hub.hidden && hub.active) return "active";
+        }
+        delay(0.1);
+    }
+    return "unavailable";
+}
+JXA
+)" == active ]]; then
+    exit 0
+fi
+
+if [[ -d /Applications/Xcode.app/Contents/Applications/DeviceHub.app ]]; then
+    exec /usr/bin/open /Applications/Xcode.app/Contents/Applications/DeviceHub.app
+fi
+exec /usr/bin/open -b com.apple.dt.Devices

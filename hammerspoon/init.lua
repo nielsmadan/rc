@@ -20,6 +20,12 @@ hs.window.setFrameCorrectness = true
 -- which made "placement silently does nothing" much harder to diagnose.
 require("hs.ipc")
 
+_G.deviceHubRequest = hs.distributednotifications.new(function()
+  if not hs.application.launchOrFocusByBundleID("com.apple.dt.Devices") then
+    hs.application.open("/Applications/Xcode.app/Contents/Applications/DeviceHub.app")
+  end
+end, "com.nielsmadan.rc.show-device-hub"):start()
+
 -- ─── Window-management hotkeys ─────────────────────────────────────
 -- Trigger: the Hyper key (⌃⌥⌘⇧). The Hyperkey app (hyperkey.app) turns
 -- Caps Lock into that real modifier chord; on the Moonlander, assign a
