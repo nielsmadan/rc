@@ -146,6 +146,15 @@ class SystemInstallTests(unittest.TestCase):
             result.stdout,
         )
 
+    def test_check_installs_a_root_owned_sshd_keepalive_drop_in(self):
+        result, _ = self.run_script("--check", "--profile", "studio")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            f"+ sudo install -o root -g wheel -m 644 {self.opt}/rc/studio/sshd-keepalive.conf "
+            "/etc/ssh/sshd_config.d/210-keepalive.conf",
+            result.stdout,
+        )
+
     def test_check_installs_the_root_owned_clock_policy(self):
         result, _ = self.run_script("--check", "--profile", "studio")
         self.assertEqual(result.returncode, 0, result.stderr)
