@@ -45,7 +45,6 @@ end, "com.nielsmadan.rc.show-device-hub"):start()
 --   i       = arrange iTerm2 on its current displays, ladder beside Juggler on main and tile on the sides
 --   j       = ladder all iTerm2 windows on the focused screen, most tabs widest, every title bar visible
 --   v       = join the clipboard's wrapped lines into one line, then paste
---   p       = point accurate: zoom Device Hub's simulator so 1 iOS point = 1 Mac point
 
 -- iTerm2 sometimes pins a window's minimum size at its current grid: every
 -- smaller setFrame or edge drag snaps back while growing still works. Setting
@@ -256,9 +255,6 @@ local homeShortcut = require("home_shortcut")
 bindHyper("h", function() homeShortcut.run(hs, setFrameUnstuck, homeAllManagedWindows) end)
 
 bindHyper("j", ladderWindows)
-
-local pointAccurate = require("point_accurate")
-bindHyper("p", function() pointAccurate.start(hs) end)
 
 local joinClipboardText = require("clipboard_join").join
 local PASTE_WAIT_SECONDS = 1.5
