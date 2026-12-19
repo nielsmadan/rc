@@ -49,7 +49,7 @@ case "$MACHINE_PROFILE" in
     # writes its plugins into ~/.vim, which would be the read-only checkout.
     # Pure and the zsh plugins come from the Brewfile, for admin's shell too.
     # Caps Lock -> F18 (hidutil) only serves Hammerspoon.
-    PROFILE_SKIPS=(homebrew brewfile syncthing mise secrets hammerspoon finicky librewolf wezterm obsidian-vimrc vimrc gvimrc vim githooks zsh-plugins hidutil)
+    PROFILE_SKIPS=(homebrew brewfile syncthing mise secrets hammerspoon finicky librewolf wezterm obsidian-vimrc vimrc gvimrc vim githooks zsh-plugins hidutil resource-log-agent)
     COLIMA_CONFIG=colima/colima.studio.yaml
     ;;
   llm)
@@ -355,11 +355,21 @@ load_agent() {
 # Minute-by-minute memory/CPU sampler. launchd only picks up a new agent at login,
 # so load it now too; a failed load warns rather than aborting the rest of the run.
 RESOURCE_LOG_PLIST="$HOME/Library/LaunchAgents/com.nielsmadan.resource-log.plist"
-link resource-log-agent launchd/com.nielsmadan.resource-log.plist "$RESOURCE_LOG_PLIST"
-if is_skipped resource-log-agent; then
-  :
+# A profile drops the sampler outright; link() would keep the agent as a detached copy.
+if is_skipped resource-log-agent && [ "$(skip_source resource-log-agent)" != install.local ]; then
+  if [ "$(readlink "$RESOURCE_LOG_PLIST" 2>/dev/null)" != "$DOTFILES_DIR/launchd/com.nielsmadan.resource-log.plist" ]; then
+    say "skip $RESOURCE_LOG_PLIST (resource-log-agent in $(skip_source resource-log-agent))"
+  elif pending "remove $RESOURCE_LOG_PLIST (resource-log-agent in $(skip_source resource-log-agent))"; then
+    launchctl bootout "gui/$(id -u)/com.nielsmadan.resource-log" 2>/dev/null ||
+      sudo -n "$LOAD_AGENT_HELPER" unload com.nielsmadan.resource-log 2>/dev/null || true
+    rm "$RESOURCE_LOG_PLIST"
+    echo "removed $RESOURCE_LOG_PLIST"
+  fi
 else
-  load_agent com.nielsmadan.resource-log "$RESOURCE_LOG_PLIST"
+  link resource-log-agent launchd/com.nielsmadan.resource-log.plist "$RESOURCE_LOG_PLIST"
+  if ! is_skipped resource-log-agent; then
+    load_agent com.nielsmadan.resource-log "$RESOURCE_LOG_PLIST"
+  fi
 fi
 
 # Locks the session right after automatic login, so a shared screen (the Mini at the
