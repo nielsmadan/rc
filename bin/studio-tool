@@ -4,7 +4,7 @@ set -euo pipefail
 usage() {
   cat <<'EOF'
 usage: studio-tool install <tool> <version>
-       studio-tool install slimemold|lightbooth [<commit>]
+       studio-tool install <tool built from main> [<commit>]
        studio-tool rollback <tool>
        studio-tool restore <tool> <version>
        studio-tool activate <tool> <installed version>
@@ -29,17 +29,21 @@ bin/studio-checkout. Installs an exact release of one of these tools under
   slimetrail         GitHub release binary, checked against SHA256SUMS too
   lightbooth         GitHub release tarball, checked against SHA256SUMS too, or a
                      commit on its main built from source
-A slimemold or lightbooth commit (default: the tip of main) is fetched into a
-cache and installed as main-<12-char sha>. slimemold's is built with the hatchling
-pinned in studio/build-requirements.txt, its dependencies locked by that commit's
-uv.lock; lightbooth's with node 24, npm ci on that commit's package-lock.json and
-its own npm run build, which makes the release tarball.
+Each tool with a wheel (loadout, pratfall, bellhop, callboard, slimemold,
+ringleader, stagedoor, curtaincall) and lightbooth also install from a commit on
+their main (default: the tip), fetched into a cache and installed as
+main-<12-char sha>. A wheel is built with the hatchling pinned in
+studio/build-requirements.txt, its dependencies locked by that commit's uv.lock;
+lightbooth with node 24, npm ci on that commit's package-lock.json and its own
+npm run build, which makes the release tarball. hooklinesinker and slimetrail
+are compiled binaries and the harnesses are their vendors' releases, so those
+install from a release only.
 current and previous link to the live and the replaced version; the commands in
 /opt/bin go through current, so a deploy or a rollback is one link switch.
 restore installs a version without switching to it, for a session that still
 uses it. Any command may end with --keep=<version> pins: prune never removes those.
 activate switches to a version that is still installed (an exact version, or
-main-<12-char sha> for slimemold and lightbooth), offline; it fails if that version
+main-<12-char sha> for a tool installed from its main), offline; it fails if that version
 is gone.
 EOF
 }
@@ -221,12 +225,24 @@ install_slimemold() {
 }
 
 # The tools that also deploy a commit on their main, built from source, and where that main is.
+WHEEL_TOOLS="loadout pratfall bellhop callboard slimemold ringleader stagedoor curtaincall"
+
+wheel_tool() {
+  case " $WHEEL_TOOLS " in *" $1 "*) ;; *) return 1 ;; esac
+}
+
 main_repo() {
-  case "$1" in
-    slimemold) echo "$SLIMEMOLD_REPO" ;;
-    lightbooth) echo "$LIGHTBOOTH_REPO" ;;
-    *) return 1 ;;
-  esac
+  local override
+  if [ "$1" = lightbooth ]; then
+    echo "$LIGHTBOOTH_REPO"
+  elif [ "$1" = slimemold ]; then
+    echo "$SLIMEMOLD_REPO"
+  elif wheel_tool "$1"; then
+    override="STUDIO_TOOL_$(echo "$1" | tr a-z A-Z)_REPO"
+    echo "${!override:-https://github.com/nielsmadan/$1.git}"
+  else
+    return 1
+  fi
 }
 
 source_cache() { echo "$TOOLS/$1/.src.git"; }
@@ -250,17 +266,17 @@ unpack_commit() {
   git -C "$(source_cache "$1")" archive --format=tar --prefix=src/ "$2" | tar -xf - -C "$WORK"
 }
 
-install_slimemold_commit() {
-  local commit="$1" dir="$2" wheel
-  unpack_commit slimemold "$commit"
+install_wheel_commit() {
+  local tool="$1" commit="$2" dir="$3" wheel
+  unpack_commit "$tool" "$commit"
   "$PYTHON" -I -m venv "$WORK/build"
   "$WORK/build/bin/python" -I -m pip --isolated install --quiet --no-cache-dir --disable-pip-version-check \
     --require-hashes --only-binary=:all: --no-deps -r "$BUILD_REQUIREMENTS"
   "$WORK/build/bin/python" -I -m pip --isolated wheel --quiet --no-cache-dir --disable-pip-version-check \
     --no-deps --no-build-isolation --no-index -w "$WORK/dist" "$WORK/src"
-  wheel="$(echo "$WORK"/dist/slimemold-*.whl)"
-  [ -f "$wheel" ] || die "building slimemold $commit made no wheel"
-  install_locked slimemold "$WORK/src" "$wheel" "$dir"
+  wheel="$(echo "$WORK"/dist/"$tool"-*.whl)"
+  [ -f "$wheel" ] || die "building $tool $commit made no wheel"
+  install_locked "$tool" "$WORK/src" "$wheel" "$dir"
 }
 
 install_stagedoor() {
@@ -538,7 +554,7 @@ materialize() {
   local tool="$1" v="$2" dir installer
   known "$tool"
   if main_repo "$tool" >/dev/null && ! [[ "$v" =~ $VERSION_RE ]]; then
-    installer="install_${tool}_commit"
+    installer=commit
   else
     [[ "$v" =~ $VERSION_RE ]] || die "'$v' is not an exact version like 1.2.3"
     installer="install_$tool"
@@ -547,7 +563,7 @@ materialize() {
   mkdir -p "$TOOLS/$tool" "$HOME" "$XDG_CACHE_HOME"
   lock "$tool"
   local source="$v"
-  if [ "$installer" = "install_${tool}_commit" ]; then
+  if [ "$installer" = commit ]; then
     source="$(main_commit "$tool" "$v")" || exit 1
     v="main-${source:0:12}"
   fi
@@ -556,7 +572,13 @@ materialize() {
     rm -rf "$dir"
     WORK="$(mktemp -d "$TOOLS/.work.XXXXXX")"
     PARTIAL="$dir"
-    "$installer" "$source" "$dir"
+    if [ "$installer" != commit ]; then
+      "$installer" "$source" "$dir"
+    elif wheel_tool "$tool"; then
+      install_wheel_commit "$tool" "$source" "$dir"
+    else
+      "install_${tool}_commit" "$source" "$dir"
+    fi
     [ -x "$dir/bin/$(command_of "$tool")" ] || die "$tool $v installed no $(command_of "$tool") command"
     touch "$(complete_marker "$tool" "$v")"
     PARTIAL=""
@@ -590,7 +612,7 @@ activate() {
   local tool="$1" v="$2"
   known "$tool"
   [[ "$v" =~ $VERSION_RE ]] || { main_repo "$tool" >/dev/null && [[ "$v" =~ ^main-[0-9a-f]{12}$ ]]; } \
-    || die "'$v' is not an installed version name like 1.2.3 (or main-<12-char sha> for slimemold and lightbooth)"
+    || die "'$v' is not an installed version name like 1.2.3 (or main-<12-char sha> for a tool deployed from its main)"
   [ -d "$TOOLS/$tool" ] || die "$tool is not deployed"
   lock "$tool"
   [ -f "$(complete_marker "$tool" "$v")" ] || die "$tool $v is not installed"
@@ -626,7 +648,7 @@ case "${1:-}" in
   -h|--help) usage ;;
   install)
     [ $# -eq 3 ] || { [ $# -eq 2 ] && main_repo "$2" >/dev/null; } \
-      || die "usage: studio-deploy <tool> <version> (an exact version), or studio-deploy slimemold|lightbooth [<commit>]"
+      || die "usage: studio-deploy <tool> <version> (an exact version), or studio-deploy <tool built from main> [<commit>]"
     install_tool "$2" "${3:-}" ;;
   rollback) [ $# -eq 2 ] || { usage >&2; exit 2; }; rollback "$2" ;;
   restore) [ $# -eq 3 ] || { usage >&2; exit 2; }; restore "$2" "$3" ;;

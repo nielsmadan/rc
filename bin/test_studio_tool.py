@@ -70,28 +70,29 @@ def python_wheel(dist, version, command):
     return buffer.getvalue()
 
 
-# Builds a slimemold wheel whose command prints the MARK file of the commit it was built from.
+# Builds the project's wheel, whose command prints the MARK file of the commit it was built from.
 FAKE_BUILD_BACKEND = """
-import pathlib, zipfile
+import pathlib, tomllib, zipfile
 
 def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
     mark = pathlib.Path("MARK").read_text().strip()
-    name = "slimemold-0.0.1-py3-none-any.whl"
-    info = "slimemold-0.0.1.dist-info"
+    tool = tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["name"]
+    name = f"{tool}-0.0.1-py3-none-any.whl"
+    info = f"{tool}-0.0.1.dist-info"
     with zipfile.ZipFile(pathlib.Path(wheel_directory) / name, "w") as wheel:
-        wheel.writestr("slimemold/__init__.py", f"def main():\\n    print('slimemold {mark}')\\n")
-        wheel.writestr(f"{info}/METADATA", "Metadata-Version: 2.1\\nName: slimemold\\nVersion: 0.0.1\\n")
+        wheel.writestr(f"{tool}/__init__.py", f"def main():\\n    print('{tool} {mark}')\\n")
+        wheel.writestr(f"{info}/METADATA", f"Metadata-Version: 2.1\\nName: {tool}\\nVersion: 0.0.1\\n")
         wheel.writestr(f"{info}/WHEEL", "Wheel-Version: 1.0\\nGenerator: test\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n")
-        wheel.writestr(f"{info}/entry_points.txt", "[console_scripts]\\nslimemold = slimemold:main\\n")
+        wheel.writestr(f"{info}/entry_points.txt", f"[console_scripts]\\n{tool} = {tool}:main\\n")
         wheel.writestr(f"{info}/RECORD", "")
     return name
 """
-SLIMEMOLD_PYPROJECT = """[build-system]
+WHEEL_PYPROJECT = """[build-system]
 requires = ["fakebuild"]
 build-backend = "fakebuild"
 
 [project]
-name = "slimemold"
+name = "{tool}"
 version = "0.0.1"
 dependencies = []
 """
@@ -144,6 +145,7 @@ class StudioToolTests(unittest.TestCase):
             "STUDIO_TOOL_DEVIN_BASE": f"file://{self.sources}/devin",
             "STUDIO_TOOL_SLIMEMOLD_REPO": str(self.sources / "slimemold.git"),
             "STUDIO_TOOL_LIGHTBOOTH_REPO": str(self.sources / "lightbooth.git"),
+            "STUDIO_TOOL_BELLHOP_REPO": str(self.sources / "bellhop.git"),
             "STUDIO_TOOL_BUILD_REQUIREMENTS": str(self.sources / "build-requirements.txt"),
             "STUDIO_TOOL_PYTHON": sys.executable,
             "STUDIO_TOOL_NODE_BIN": str(stubs),
@@ -245,7 +247,10 @@ class StudioToolTests(unittest.TestCase):
         return shas
 
     def publish_slimemold_repo(self, marks, side=None):
-        shas = self.publish_main("slimemold", {"pyproject.toml": SLIMEMOLD_PYPROJECT}, marks, side)
+        return self.publish_wheel_repo("slimemold", marks, side)
+
+    def publish_wheel_repo(self, tool, marks, side=None):
+        shas = self.publish_main(tool, {"pyproject.toml": WHEEL_PYPROJECT.format(tool=tool)}, marks, side)
         buffer = io.BytesIO()
         info = "fakebuild-1.0.dist-info"
         with zipfile.ZipFile(buffer, "w") as wheel:
@@ -642,6 +647,19 @@ class StudioToolTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.current("slimemold"), f"main-{shas[0][:12]}")
         self.assertEqual(self.slimemold_says(), "slimemold first")
+
+    def test_installs_another_wheel_tool_from_a_commit_on_main(self):
+        shas = self.publish_wheel_repo("bellhop", ["first", "second"])
+        result = self.run_tool("install", "bellhop", shas[0][:7])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.current("bellhop"), f"main-{shas[0][:12]}")
+        says = subprocess.run([str(self.opt / "bin/bellhop")], capture_output=True, text=True).stdout.strip()
+        self.assertEqual(says, "bellhop first")
+
+    def test_refuses_a_commit_for_a_tool_that_is_only_released(self):
+        result = self.run_tool("install", "hooklinesinker", "abc1234")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("'abc1234' is not an exact version like 1.2.3", result.stderr)
 
     def test_refuses_a_slimemold_commit_that_is_not_on_main(self):
         shas = self.publish_slimemold_repo(["first"], side="elsewhere")
