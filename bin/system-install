@@ -26,6 +26,9 @@ PF_HELPER=/usr/local/libexec/studio-pf
 PF_RULES=/etc/pf.anchors/com.nielsmadan.studio-isolation
 PF_LABEL=com.nielsmadan.studio-pf
 PF_PLIST="/Library/LaunchDaemons/$PF_LABEL.plist"
+FLEET_HELPER=/usr/local/bin/studio-fleet
+FLEET_LABEL=com.nielsmadan.studio-fleet-boot
+FLEET_PLIST="/Library/LaunchDaemons/$FLEET_LABEL.plist"
 FEDERATION_WRAPPERS=/usr/local/libexec/callboard-federation
 # Admin's CARGO_HOME holds the rustup proxies every user runs (see mise/studio.toml).
 # mise never needs sudo, since admin owns SYSTEM_MISE_DIR.
@@ -62,7 +65,9 @@ and `mise reshim --system` without sudo. Last it installs root-owned copies of
 bin/system-upgrade and the LaunchDaemon that runs it weekly as this admin, gives
 this admin its state directory, and loads the daemon. Then it installs the pf rules
 that block the Studio's new connections to the home network, with bin/studio-pf and
-the LaunchDaemon that loads them at boot and every five minutes.
+the LaunchDaemon that loads them at boot and every five minutes. It also installs
+bin/studio-fleet as /usr/local/bin/studio-fleet, this admin's command to stop and
+start the agent fleet, and the LaunchDaemon that removes a pause set until boot.
 EOF
 }
 
@@ -255,6 +260,13 @@ install_pf_daemon() {
   load_daemon "$PF_LABEL" "$PF_PLIST" "$INSTALLED"
 }
 
+install_fleet_daemon() {
+  INSTALLED=0
+  sudo_install "$DEPLOYED_RC/bin/studio-fleet" "$FLEET_HELPER" 755
+  sudo_install "$DEPLOYED_RC/studio/$FLEET_LABEL.plist" "$FLEET_PLIST" 644
+  load_daemon "$FLEET_LABEL" "$FLEET_PLIST" "$INSTALLED"
+}
+
 load_daemon() {
   local label="$1" plist="$2" changed="$3"
   if [ "$CHECK" = 0 ] && sudo launchctl print "system/$label" >/dev/null 2>&1; then
@@ -363,6 +375,7 @@ require "the upgrade daemon"
 install_upgrade_daemon
 require "the pf rules"
 install_pf_daemon
+install_fleet_daemon
 
 if [ "${#FAILURES[@]}" -gt 0 ]; then
   printf '\nFailed steps:\n' >&2

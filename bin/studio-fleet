@@ -1,0 +1,118 @@
+#!/bin/bash
+# Writes the pause marker, with the shutdown request the shared user's slimemold clock acts on.
+set -euo pipefail
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+
+MARKER="${STUDIO_FLEET_MARKER:-/etc/slimemold/paused}"
+SHARED_USER="${STUDIO_SHARED_USER:-nielsmadan}"
+TICK_LABEL=com.nielsmadan.slimemold-tick
+LAUNCHCTL="${STUDIO_FLEET_LAUNCHCTL:-/bin/launchctl}"
+SYSCTL="${STUDIO_FLEET_SYSCTL:-/usr/sbin/sysctl}"
+REQUIRED_EUID="${STUDIO_FLEET_EUID:-0}"
+
+usage() {
+  cat >&2 <<EOF
+usage: sudo studio-fleet stop [--until-boot] [<reason>]
+       sudo studio-fleet start
+       studio-fleet boot    (run by launchd at startup)
+
+stop   pauses starts and asks every agent session to save and exit.
+       --until-boot: the pause is removed at the next boot, and the fleet
+       starts once $SHARED_USER has logged in.
+start  removes the pause; the fleet starts at the clock's next run.
+EOF
+  exit 2
+}
+
+die() { echo "studio-fleet: $*" >&2; exit 1; }
+
+need_root() { [ "$(id -u)" = "$REQUIRED_EUID" ] || die "run it through sudo"; }
+
+json_string() {
+  local value="$1"
+  value=${value//\\/\\\\}
+  value=${value//\"/\\\"}
+  printf '"%s"' "$value"
+}
+
+write_file() {
+  local path="$1" content="$2" temp
+  temp=$(mktemp "$(dirname "$path")/.studio-fleet.XXXXXX")
+  printf '%s\n' "$content" > "$temp"
+  chmod 644 "$temp"
+  mv -f "$temp" "$path"
+}
+
+kick_clock() {
+  local uid
+  uid=$(id -u "$SHARED_USER") || die "no user $SHARED_USER"
+  "$LAUNCHCTL" kickstart "gui/$uid/$TICK_LABEL" >/dev/null 2>&1 ||
+    echo "the clock could not be run now (is $SHARED_USER logged in?); it acts at its next run, within five minutes"
+}
+
+boot_seconds() {
+  "$SYSCTL" -n kern.boottime | sed -n 's/^{ sec = \([0-9][0-9]*\),.*/\1/p'
+}
+
+field() { plutil -extract "$1" raw -o - "$MARKER" 2>/dev/null || true; }
+
+stop() {
+  local until_boot=0 reason=""
+  if [ "${1:-}" = --until-boot ]; then until_boot=1; shift; fi
+  [ $# -le 1 ] || usage
+  reason="${1:-}"
+  case "$reason" in -*) usage ;; esac
+  [ "${#reason}" -le 500 ] || die "the reason is longer than 500 characters"
+  need_root
+  [ -d "$(dirname "$MARKER")" ] || die "$(dirname "$MARKER") is missing"
+  local now id by marker
+  now=$(date +%s)
+  id=$(uuidgen | tr -d - | tr 'A-F' 'a-f')
+  by="${SUDO_USER:-$(id -un)}"
+  marker="{\"by\": $(json_string "$by"), \"at\": $now, \"reason\": "
+  if [ -n "$reason" ]; then marker+=$(json_string "$reason"); else marker+=null; fi
+  marker+=", \"id\": \"$id\", \"request\": \"shutdown\""
+  if [ "$until_boot" = 1 ]; then marker+=', "until": "boot"'; fi
+  marker+="}"
+  write_file "$MARKER" "$marker"
+  kick_clock
+  echo "starts are paused and a shutdown is requested ($id)"
+  if [ "$until_boot" = 1 ]; then
+    echo "the pause is removed at the next boot; the fleet starts after $SHARED_USER logs in"
+  else
+    echo "to start the fleet again: sudo studio-fleet start"
+  fi
+  echo "progress, as $SHARED_USER: slimemold cycle status"
+}
+
+start() {
+  [ $# -eq 0 ] || usage
+  need_root
+  rm -f "$MARKER"
+  kick_clock
+  echo "the pause is removed; progress, as $SHARED_USER: slimemold cycle status"
+}
+
+boot() {
+  [ $# -eq 0 ] || usage
+  need_root
+  [ -f "$MARKER" ] && [ ! -L "$MARKER" ] || exit 0
+  [ "$(field until)" = boot ] || exit 0
+  local at booted
+  at=$(field at)
+  booted=$(boot_seconds)
+  case "$at" in ''|*[!0-9]*) exit 0 ;; esac
+  case "$booted" in ''|*[!0-9]*) die "cannot read the boot time" ;; esac
+  [ "$at" -lt "$booted" ] || exit 0
+  rm -f "$MARKER"
+  echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) removed the pause of $at, set until boot ($booted)"
+}
+
+[ $# -ge 1 ] || usage
+action="$1"; shift
+case "$action" in
+  stop) stop "$@" ;;
+  start) start "$@" ;;
+  boot) boot "$@" ;;
+  *) usage ;;
+esac

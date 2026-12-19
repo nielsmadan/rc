@@ -197,6 +197,18 @@ class SystemInstallTests(unittest.TestCase):
             result.stdout,
         )
 
+    def test_check_installs_the_fleet_command_and_its_boot_daemon(self):
+        result, _ = self.run_script("--check", "--profile", "studio")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            f"+ sudo install -o root -g wheel -m 755 {self.opt}/rc/bin/studio-fleet /usr/local/bin/studio-fleet",
+            result.stdout,
+        )
+        self.assertIn(
+            "+ sudo launchctl bootstrap system /Library/LaunchDaemons/com.nielsmadan.studio-fleet-boot.plist",
+            result.stdout,
+        )
+
     def test_check_upgrade_runs_system_upgrade_after_the_mise_install(self):
         result, _ = self.run_script("--check", "--upgrade", "--profile", "studio")
         self.assertEqual(result.returncode, 0, result.stderr)
