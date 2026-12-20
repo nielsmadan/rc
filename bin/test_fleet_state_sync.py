@@ -39,9 +39,9 @@ class FleetStateSyncTests(unittest.TestCase):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text)
 
-    def run_sync(self):
+    def run_sync(self, refresh=None):
         env = {**self.env, "FLEET_STATE_DIR": str(self.work), "FLEET_STATE_GIT": str(self.gitdir),
-               "FLEET_STATE_GITCONFIG": str(self.config)}
+               "FLEET_STATE_GITCONFIG": str(self.config), **({"FLEET_STATE_REFRESH": str(refresh)} if refresh else {})}
         return subprocess.run(["/bin/bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=30)
 
     def pushed(self):
@@ -90,6 +90,26 @@ class FleetStateSyncTests(unittest.TestCase):
                          ["backlog.md", "tasks/fleet-1-first.md", "tasks/project.toml"])
         self.assertEqual(git("status", "--porcelain", "--untracked-files=all", env=self.repo, cwd=self.work),
                          "?? tasks/fleet-2-second.md.tmp")
+
+    def refresh_script(self, body):
+        script = self.work.parent / "refresh"
+        script.write_text("#!/bin/bash\n" + body)
+        script.chmod(0o755)
+        return script
+
+    def test_regenerates_the_view_with_changed_task_files(self):
+        self.write("tasks/fleet-1-first.md", "---\nstate: doing\n---\n")
+        result = self.run_sync(self.refresh_script('ls "$1" > "$2"\n'))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.files_of("Update the backlog"), ["backlog.md", "tasks/fleet-1-first.md"])
+        self.assertEqual((self.work / "backlog.md").read_text(), "fleet-1-first.md\n")
+
+    def test_commits_task_files_when_the_refresh_fails(self):
+        self.write("tasks/fleet-1-first.md", "---\nstate: doing\n---\n")
+        result = self.run_sync(self.refresh_script("exit 1\n"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.files_of("Update the backlog"), ["tasks/fleet-1-first.md"])
+        self.assertIn("backlog refresh failed", result.stderr)
 
     def test_does_nothing_when_nothing_changed(self):
         result = self.run_sync()
