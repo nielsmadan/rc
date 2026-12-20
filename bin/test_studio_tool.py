@@ -545,6 +545,14 @@ class StudioToolTests(unittest.TestCase):
         run = subprocess.run([str(self.opt / "bin/slimetrail")], capture_output=True, text=True)
         self.assertEqual(run.stdout, "slimetrail\n")
 
+    def test_installs_cadet(self):
+        self.publish_universal_binary("cadet", "0.1.0")
+        result = self.run_tool("install", "cadet", "0.1.0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.current("cadet"), "0.1.0")
+        run = subprocess.run([str(self.opt / "bin/cadet")], capture_output=True, text=True)
+        self.assertEqual(run.stdout, "cadet\n")
+
     def test_refuses_hooklinesinker_when_sha256sums_disagrees_with_the_release(self):
         self.publish_hooklinesinker("1.4.1", listed="f" * 64)
         result = self.run_tool("install", "hooklinesinker", "1.4.1")
@@ -806,7 +814,7 @@ class StudioToolTests(unittest.TestCase):
         self.assertEqual(self.run_tool("status").stdout.splitlines(), [
             f"{tool}: not deployed"
             for tool in ("loadout", "pratfall", "bellhop", "callboard", "slimemold", "ringleader", "hooklinesinker", "claude", "codex", "pi", "droid", "opencode", "devin",
-                         "stagedoor", "lightbooth", "curtaincall", "slimetrail")])
+                         "stagedoor", "lightbooth", "curtaincall", "slimetrail", "cadet")])
 
 
 if __name__ == "__main__":

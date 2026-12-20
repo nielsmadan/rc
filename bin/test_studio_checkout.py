@@ -143,7 +143,7 @@ class StudioCheckoutTests(unittest.TestCase):
             *(f"{tool}: not deployed"
               for tool in ("loadout", "pratfall", "bellhop", "callboard", "slimemold", "ringleader",
                            "hooklinesinker", "claude", "codex", "pi", "droid", "opencode", "devin",
-                       "stagedoor", "lightbooth", "curtaincall", "slimetrail")),
+                       "stagedoor", "lightbooth", "curtaincall", "slimetrail", "cadet")),
         ])
 
     def test_removes_untracked_files_on_deploy(self):

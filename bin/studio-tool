@@ -27,6 +27,7 @@ bin/studio-checkout. Installs an exact release of one of these tools under
   stagedoor          GitHub release wheel, dependencies locked by its uv.lock
   curtaincall        the same
   slimetrail         GitHub release binary, checked against SHA256SUMS too
+  cadet              the same
   lightbooth         GitHub release tarball, checked against SHA256SUMS too, or a
                      commit on its main built from source
 Each tool with a wheel (loadout, pratfall, bellhop, callboard, slimemold,
@@ -35,8 +36,8 @@ their main (default: the tip), fetched into a cache and installed as
 main-<12-char sha>. A wheel is built with the hatchling pinned in
 studio/build-requirements.txt, its dependencies locked by that commit's uv.lock;
 lightbooth with node 24, npm ci on that commit's package-lock.json and its own
-npm run build, which makes the release tarball. hooklinesinker and slimetrail
-are compiled binaries and the harnesses are their vendors' releases, so those
+npm run build, which makes the release tarball. hooklinesinker, slimetrail and
+cadet are compiled binaries and the harnesses are their vendors' releases, so those
 install from a release only.
 current and previous link to the live and the replaced version; the commands in
 /opt/bin go through current, so a deploy or a rollback is one link switch.
@@ -69,7 +70,7 @@ GPG="${STUDIO_TOOL_GPG:-/opt/homebrew/bin/gpg}"
 GPGV="${STUDIO_TOOL_GPGV:-/opt/homebrew/bin/gpgv}"
 CODESIGN="${STUDIO_TOOL_CODESIGN:-/usr/bin/codesign}"
 
-TOOL_NAMES="loadout pratfall bellhop callboard slimemold ringleader hooklinesinker claude codex pi droid opencode devin stagedoor lightbooth curtaincall slimetrail"
+TOOL_NAMES="loadout pratfall bellhop callboard slimemold ringleader hooklinesinker claude codex pi droid opencode devin stagedoor lightbooth curtaincall slimetrail cadet"
 # Anthropic's release signing key and the publishers' Apple team IDs.
 CLAUDE_KEY_FPR=31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
 CLAUDE_TEAM=Q6L2SF6YDW
@@ -350,6 +351,10 @@ install_hooklinesinker() {
 
 install_slimetrail() {
   install_universal_binary slimetrail "$@"
+}
+
+install_cadet() {
+  install_universal_binary cadet "$@"
 }
 
 install_claude() {
