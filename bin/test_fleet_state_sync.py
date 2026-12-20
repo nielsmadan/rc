@@ -78,6 +78,19 @@ class FleetStateSyncTests(unittest.TestCase):
         self.assertEqual(git("status", "--porcelain", env=self.repo, cwd=self.work), "")
         self.assertIn("pushed 8 commit(s)", result.stdout)
 
+    def test_commits_task_files_with_the_backlog(self):
+        self.write("backlog.md", "generated\n")
+        self.write("tasks/project.toml", "[workflow]\n")
+        self.write("tasks/fleet-1-first.md", "---\nstate: inbox\n---\n")
+        self.write("tasks/fleet-2-second.md.tmp", "half written\n")
+        result = self.run_sync()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.pushed(), ["Update the backlog", "Start"])
+        self.assertEqual(self.files_of("Update the backlog"),
+                         ["backlog.md", "tasks/fleet-1-first.md", "tasks/project.toml"])
+        self.assertEqual(git("status", "--porcelain", "--untracked-files=all", env=self.repo, cwd=self.work),
+                         "?? tasks/fleet-2-second.md.tmp")
+
     def test_does_nothing_when_nothing_changed(self):
         result = self.run_sync()
         self.assertEqual(result.returncode, 0, result.stderr)

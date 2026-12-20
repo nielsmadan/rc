@@ -11,7 +11,7 @@ message_for() {
   local state="$1" path="$2"
   case "$path" in
     stewards/*/*|leads/*/*) echo "Save memory and state" ;;
-    backlog.md) echo "Update the backlog" ;;
+    backlog.md|tasks/*.md|tasks/project.toml) echo "Update the backlog" ;;
     incidents/*) [ "$state" = "??" ] && echo "Add an incident" || echo "Update an incident" ;;
     proposals/*|deploys/*) [ "$state" = "??" ] && echo "Add a record" || echo "Update a record" ;;
     *) echo "Update the state directory" ;;
@@ -46,6 +46,7 @@ done < <(
   git status --porcelain=v1 --untracked-files=all | while IFS= read -r line; do
     [ -n "$line" ] || continue
     state="${line:0:2}" path="${line:3}"
+    [[ "$path" == *.md.tmp ]] && continue
     printf '%s\t%s\t%s\n' "$(group_for "$state" "$path")" "$(message_for "$state" "$path")" "$path"
   done | sort
 )
