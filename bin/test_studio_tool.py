@@ -688,7 +688,7 @@ class StudioToolTests(unittest.TestCase):
         self.assertEqual(self.log.read_text().splitlines(), ["cargo 1.10.0-fake build --quiet --release --locked --bin cadet"])
 
     def test_refuses_a_commit_for_a_tool_that_is_only_released(self):
-        result = self.run_tool("install", "hooklinesinker", "abc1234")
+        result = self.run_tool("install", "pi", "abc1234")
         self.assertEqual(result.returncode, 1)
         self.assertIn("'abc1234' is not an exact version like 1.2.3", result.stderr)
 

@@ -17,7 +17,8 @@ bin/studio-checkout. Installs an exact release of one of these tools under
   bellhop, callboard the same
   slimemold          the same, or a commit on its main built from source
   ringleader         the same
-  hooklinesinker     GitHub release binary, checked against SHA256SUMS too
+  hooklinesinker     GitHub release binary, checked against SHA256SUMS too, or a
+                     commit on its main built from source
   claude             Anthropic's signed release manifest and binary
   codex              OpenAI's GitHub release package
   pi                 pi.dev's release lockfile, through npm ci
@@ -26,8 +27,8 @@ bin/studio-checkout. Installs an exact release of one of these tools under
   devin              Cognition's release bundle, by its manifest's sha256
   stagedoor          GitHub release wheel, dependencies locked by its uv.lock
   curtaincall        the same
-  slimetrail         GitHub release binary, checked against SHA256SUMS too
-  cadet              the same, or a commit on its main built from source
+  slimetrail         the same
+  cadet              the same
   lightbooth         GitHub release tarball, checked against SHA256SUMS too, or a
                      commit on its main built from source
 Each tool with a wheel (loadout, pratfall, bellhop, callboard, slimemold,
@@ -36,10 +37,10 @@ their main (default: the tip), fetched into a cache and installed as
 main-<12-char sha>. A wheel is built with the hatchling pinned in
 studio/build-requirements.txt, its dependencies locked by that commit's uv.lock;
 lightbooth with node 24, npm ci on that commit's package-lock.json and its own
-npm run build, which makes the release tarball; cadet with the newest Rust
-toolchain mise has installed, cargo build --release on that commit's Cargo.lock.
-hooklinesinker and slimetrail are compiled binaries and the harnesses are their
-vendors' releases, so those install from a release only.
+npm run build, which makes the release tarball; hooklinesinker, slimetrail and
+cadet with the newest Rust toolchain mise has installed, cargo build --release on
+that commit's Cargo.lock. The harnesses are their vendors' releases, so those
+install from a release only.
 current and previous link to the live and the replaced version; the commands in
 /opt/bin go through current, so a deploy or a rollback is one link switch.
 restore installs a version without switching to it, for a session that still
@@ -234,7 +235,7 @@ wheel_tool() {
   case " $WHEEL_TOOLS " in *" $1 "*) ;; *) return 1 ;; esac
 }
 
-CARGO_TOOLS="cadet"
+CARGO_TOOLS="cadet hooklinesinker slimetrail"
 
 cargo_tool() {
   case " $CARGO_TOOLS " in *" $1 "*) ;; *) return 1 ;; esac
