@@ -97,6 +97,13 @@ version = "0.0.1"
 dependencies = []
 """
 # Packs a release-shaped lightbooth tarball whose launcher prints the commit's MARK; MARK "broken" fails.
+FAKE_CARGO = """#!/bin/sh
+echo "cargo {version} $*" >> "$FAKE_LOG"
+for name; do :; done
+mkdir -p "$CARGO_TARGET_DIR/release"
+printf '#!/bin/sh\\necho %s %s\\n' "$name" "$(cat MARK)" > "$CARGO_TARGET_DIR/release/$name"
+"""
+
 FAKE_LIGHTBOOTH_BUILD = """set -e
 mark="$(cat MARK)"
 [ "$mark" != broken ]
@@ -129,6 +136,11 @@ class StudioToolTests(unittest.TestCase):
         self.log = root / "npm.log"
         stubs = root / "stubs"
         stubs.mkdir()
+        for version in ("1.9.0-fake", "1.10.0-fake"):
+            cargo = root / "toolchains" / version / "bin/cargo"
+            cargo.parent.mkdir(parents=True)
+            cargo.write_text(FAKE_CARGO.format(version=version))
+            cargo.chmod(0o755)
         for name, body in [("gpg", FAKE_GPG), ("gpgv", FAKE_GPGV), ("codesign", FAKE_CODESIGN),
                            ("npm", FAKE_NPM), ("node", "#!/bin/sh\n")]:
             (stubs / name).write_text(body)
@@ -148,6 +160,8 @@ class StudioToolTests(unittest.TestCase):
             "STUDIO_TOOL_BELLHOP_REPO": str(self.sources / "bellhop.git"),
             "STUDIO_TOOL_BUILD_REQUIREMENTS": str(self.sources / "build-requirements.txt"),
             "STUDIO_TOOL_PYTHON": sys.executable,
+            "STUDIO_TOOL_CADET_REPO": str(self.sources / "cadet.git"),
+            "STUDIO_TOOL_RUST_TOOLCHAINS": str(root / "toolchains"),
             "STUDIO_TOOL_NODE_BIN": str(stubs),
             "STUDIO_TOOL_GPG": str(stubs / "gpg"),
             "STUDIO_TOOL_GPGV": str(stubs / "gpgv"),
@@ -663,6 +677,15 @@ class StudioToolTests(unittest.TestCase):
         self.assertEqual(self.current("bellhop"), f"main-{shas[0][:12]}")
         says = subprocess.run([str(self.opt / "bin/bellhop")], capture_output=True, text=True).stdout.strip()
         self.assertEqual(says, "bellhop first")
+
+    def test_installs_cadet_from_a_commit_on_main_with_the_newest_toolchain(self):
+        shas = self.publish_main("cadet", {"Cargo.lock": ""}, ["first", "second"])
+        result = self.run_tool("install", "cadet", shas[0][:7])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.current("cadet"), f"main-{shas[0][:12]}")
+        says = subprocess.run([str(self.opt / "bin/cadet")], capture_output=True, text=True).stdout.strip()
+        self.assertEqual(says, "cadet first")
+        self.assertEqual(self.log.read_text().splitlines(), ["cargo 1.10.0-fake build --quiet --release --locked --bin cadet"])
 
     def test_refuses_a_commit_for_a_tool_that_is_only_released(self):
         result = self.run_tool("install", "hooklinesinker", "abc1234")

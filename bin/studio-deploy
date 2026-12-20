@@ -23,8 +23,8 @@ through sudo); then this re-renders, as you, what reads it:
 <ref> defaults to the tip of the repo's default branch (rc: master, ac: main),
 and only a commit on that branch is accepted.
 loadout, pratfall, bellhop, callboard, slimemold, ringleader, stagedoor,
-curtaincall and lightbooth also deploy from a commit on their main (default: the
-tip), built from source, so a merged change needs no release.
+curtaincall, lightbooth and cadet also deploy from a commit on their main (default:
+the tip), built from source, so a merged change needs no release.
 --rollback goes back to the commit or version the last deploy replaced, and
 re-renders.
 --restore installs a tool version without switching to it, for sessions that still

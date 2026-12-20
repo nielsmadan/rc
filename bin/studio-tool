@@ -27,7 +27,7 @@ bin/studio-checkout. Installs an exact release of one of these tools under
   stagedoor          GitHub release wheel, dependencies locked by its uv.lock
   curtaincall        the same
   slimetrail         GitHub release binary, checked against SHA256SUMS too
-  cadet              the same
+  cadet              the same, or a commit on its main built from source
   lightbooth         GitHub release tarball, checked against SHA256SUMS too, or a
                      commit on its main built from source
 Each tool with a wheel (loadout, pratfall, bellhop, callboard, slimemold,
@@ -36,9 +36,10 @@ their main (default: the tip), fetched into a cache and installed as
 main-<12-char sha>. A wheel is built with the hatchling pinned in
 studio/build-requirements.txt, its dependencies locked by that commit's uv.lock;
 lightbooth with node 24, npm ci on that commit's package-lock.json and its own
-npm run build, which makes the release tarball. hooklinesinker, slimetrail and
-cadet are compiled binaries and the harnesses are their vendors' releases, so those
-install from a release only.
+npm run build, which makes the release tarball; cadet with the newest Rust
+toolchain mise has installed, cargo build --release on that commit's Cargo.lock.
+hooklinesinker and slimetrail are compiled binaries and the harnesses are their
+vendors' releases, so those install from a release only.
 current and previous link to the live and the replaced version; the commands in
 /opt/bin go through current, so a deploy or a rollback is one link switch.
 restore installs a version without switching to it, for a session that still
@@ -66,6 +67,7 @@ LIGHTBOOTH_REPO="${STUDIO_TOOL_LIGHTBOOTH_REPO:-https://github.com/nielsmadan/li
 BUILD_REQUIREMENTS="${STUDIO_TOOL_BUILD_REQUIREMENTS:-${BASH_SOURCE[0]%/*}/../studio/build-requirements.txt}"
 PYTHON="${STUDIO_TOOL_PYTHON:-/usr/local/share/mise/installs/python/3.14/bin/python3}"
 NODE_BIN="${STUDIO_TOOL_NODE_BIN:-/usr/local/share/mise/installs/node/24/bin}"
+RUST_TOOLCHAINS="${STUDIO_TOOL_RUST_TOOLCHAINS:-/usr/local/share/mise/rustup/toolchains}"
 GPG="${STUDIO_TOOL_GPG:-/opt/homebrew/bin/gpg}"
 GPGV="${STUDIO_TOOL_GPGV:-/opt/homebrew/bin/gpgv}"
 CODESIGN="${STUDIO_TOOL_CODESIGN:-/usr/bin/codesign}"
@@ -232,13 +234,19 @@ wheel_tool() {
   case " $WHEEL_TOOLS " in *" $1 "*) ;; *) return 1 ;; esac
 }
 
+CARGO_TOOLS="cadet"
+
+cargo_tool() {
+  case " $CARGO_TOOLS " in *" $1 "*) ;; *) return 1 ;; esac
+}
+
 main_repo() {
   local override
   if [ "$1" = lightbooth ]; then
     echo "$LIGHTBOOTH_REPO"
   elif [ "$1" = slimemold ]; then
     echo "$SLIMEMOLD_REPO"
-  elif wheel_tool "$1"; then
+  elif wheel_tool "$1" || cargo_tool "$1"; then
     override="STUDIO_TOOL_$(echo "$1" | tr a-z A-Z)_REPO"
     echo "${!override:-https://github.com/nielsmadan/$1.git}"
   else
@@ -278,6 +286,20 @@ install_wheel_commit() {
   wheel="$(echo "$WORK"/dist/"$tool"-*.whl)"
   [ -f "$wheel" ] || die "building $tool $commit made no wheel"
   install_locked "$tool" "$WORK/src" "$wheel" "$dir"
+}
+
+install_cargo_commit() {
+  local tool="$1" commit="$2" dir="$3" name rust
+  name="$(command_of "$tool")"
+  rust="$(ls -d "$RUST_TOOLCHAINS"/*/bin 2>/dev/null | sort -V | tail -1)"
+  [ -x "$rust/cargo" ] || die "no Rust toolchain under $RUST_TOOLCHAINS"
+  unpack_commit "$tool" "$commit"
+  (cd "$WORK/src" && export PATH="$rust:$PATH" CARGO_HOME="$TOOLS/.cache/cargo" CARGO_TARGET_DIR="$WORK/target" &&
+    "$rust/cargo" build --quiet --release --locked --bin "$name") || die "building $tool $commit failed"
+  [ -f "$WORK/target/release/$name" ] || die "building $tool $commit made no $name binary"
+  mkdir -p "$dir/bin"
+  cp "$WORK/target/release/$name" "$dir/bin/$name"
+  chmod 755 "$dir/bin/$name"
 }
 
 install_stagedoor() {
@@ -581,6 +603,8 @@ materialize() {
       "$installer" "$source" "$dir"
     elif wheel_tool "$tool"; then
       install_wheel_commit "$tool" "$source" "$dir"
+    elif cargo_tool "$tool"; then
+      install_cargo_commit "$tool" "$source" "$dir"
     else
       "install_${tool}_commit" "$source" "$dir"
     fi
