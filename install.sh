@@ -436,6 +436,13 @@ if [ -z "$MACHINE_PROFILE" ] && grep -qx '\[federation\.peers\.studio\]' "$HOME/
   is_skipped callboard-tunnel-agent || load_agent com.nielsmadan.callboard-tunnel "$TUNNEL_PLIST"
   is_skipped callboard-federation-agent || load_agent com.nielsmadan.callboard-federation "$FEDERATION_PLIST"
 fi
+# A second ssh-agent for agent forwarding, on a machine whose ssh config forwards its socket.
+# ssh loads only the keys of the hosts that name it, so the default agent's other keys stay home.
+if [ -z "$MACHINE_PROFILE" ] && grep -q 'forward-agent\.sock' "$HOME/.ssh/config" 2>/dev/null; then
+  FORWARD_AGENT_PLIST="$HOME/Library/LaunchAgents/com.nielsmadan.ssh-forward-agent.plist"
+  link ssh-forward-agent launchd/com.nielsmadan.ssh-forward-agent.plist "$FORWARD_AGENT_PLIST"
+  is_skipped ssh-forward-agent || load_agent com.nielsmadan.ssh-forward-agent "$FORWARD_AGENT_PLIST"
+fi
 # The other machine's federation keys in ~/.ssh/authorized_keys, each held to a forced command.
 AUTHORIZED_KEYS_SOURCE=""
 if [ "$MACHINE_PROFILE" = studio ]; then
