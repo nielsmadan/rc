@@ -88,4 +88,5 @@ end
 # each must install without sudo: an .app, not a .pkg.
 if studio
   cask "iterm2"
+  cask "android-platform-tools"
 end
