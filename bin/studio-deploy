@@ -72,7 +72,8 @@ reload_agent() {
       launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/$label.plist" &&
       echo "reloaded $label"
   else
-    sudo -n "$LOAD_AGENT_HELPER" reload "$label"
+    # Booting out can finish after the bootstrap is refused; the agent is then unloaded.
+    sudo -n "$LOAD_AGENT_HELPER" reload "$label" || sudo -n "$LOAD_AGENT_HELPER" load "$label"
   fi || { echo "studio-deploy: could not reload $label" >&2; return 1; }
 }
 
@@ -105,6 +106,9 @@ rebuild() {
     callboard)
       # The worker keeps running the release it started with until it restarts.
       reload_agent com.nielsmadan.callboard-federation || failed=1
+      ;;
+    lightbooth)
+      reload_agent com.nielsmadan.lightbooth || failed=1
       ;;
   esac
   [ "$failed" = 0 ] || echo "studio-deploy: $1 is deployed, but re-rendering failed; fix it and deploy $1 again" >&2

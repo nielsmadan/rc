@@ -14,6 +14,7 @@ exit "${STUDIO_TEST_STATUS:-0}"
 
 SUDO = """#!/bin/sh
 echo "sudo $*" >> "$STUDIO_TEST_LOG"
+[ "$3" = reload ] && exit "${STUDIO_TEST_RELOAD_STATUS:-0}"
 [ "$2" = -u ] || exit 0
 shift 3
 exec "$@"
@@ -152,6 +153,20 @@ echo "{self.opt}/tools/claude/2.1.0/bin/claude"
             f"launchctl print gui/{os.getuid()}/com.nielsmadan.callboard-federation",
             "launchctl managername",
             "sudo -n /usr/local/libexec/studio-load-agent reload com.nielsmadan.callboard-federation",
+        ])
+
+    def test_lightbooth_restarts_its_service_through_the_helper(self):
+        result, calls = self.run_script("lightbooth", "abc123")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls[-1], "sudo -n /usr/local/libexec/studio-load-agent reload com.nielsmadan.lightbooth")
+
+    def test_a_refused_reload_loads_the_agent_again(self):
+        self.env["STUDIO_TEST_RELOAD_STATUS"] = "1"
+        result, calls = self.run_script("lightbooth", "abc123")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls[-2:], [
+            "sudo -n /usr/local/libexec/studio-load-agent reload com.nielsmadan.lightbooth",
+            "sudo -n /usr/local/libexec/studio-load-agent load com.nielsmadan.lightbooth",
         ])
 
     def test_status_only_asks_the_checkout(self):
