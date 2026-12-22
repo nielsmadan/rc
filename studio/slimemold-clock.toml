@@ -1,2 +1,2 @@
-clock_recipients = ["ac-lead", "bellhop-lead", "brigid", "cadet-lead", "enki", "heimdall", "hooklinesinker-lead", "lightbooth-lead", "lu-ban", "rollout", "stagedoor-lead"]
+clock_recipients = ["ac-lead", "brigid", "cadet-lead", "enki", "heimdall", "hooklinesinker-lead", "lightbooth-lead", "lu-ban", "rollout", "messaging-lead", "heskia", "loadout-lead", "pratfall-lead", "ringleader-lead", "slimetrail-lead", "curtaincall-lead", "mathfiend-lead", "flowlab-lead", "quantumcraft-lead"]
 pause_marker = "/etc/slimemold/paused"
