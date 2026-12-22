@@ -56,9 +56,19 @@ the source of most "but it works in my terminal" reports:
 | `~/.zlogin` | login shells only |
 
 **On this machine:** `~/.zshenv` exists but is empty. `~/.zlogin` does not exist.
-`~/.zprofile` holds `brew shellenv` plus PATH lines appended by third-party installers,
-and is **not tracked** — `install.sh:183` links `.zshrc` and nothing else. So the entire
+`~/.zprofile` holds `brew shellenv`, PATH lines appended by third-party installers and one
+line of our own, and is **not tracked** — `install.sh:183` links `.zshrc` and nothing else. So the entire
 tracked env chain hangs off an interactive-only file.
+
+The line of our own puts `$AC_DIR/bin/sandbox-shims` back at the front of PATH when
+`AGENT_SANDBOX` is set. Codex runs each command in a login shell, where `/etc/zprofile`'s
+`path_helper` moves `/usr/bin` ahead of the shims the sandbox wrapper prepended, so
+`xcodebuild` resolved to the real binary and failed starting its own sandbox. A new machine
+needs it added by hand:
+
+```zsh
+[[ -n $AGENT_SANDBOX && -d $AC_DIR/bin/sandbox-shims ]] && PATH="$AC_DIR/bin/sandbox-shims:$PATH"
+```
 
 The chain, in order:
 
