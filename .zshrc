@@ -239,6 +239,8 @@ loadenv() {
 }
 
 alias flt="flutter"
+alias sm="slimemold"
+alias sma="slimemold attach"
 alias st="slimetrail"
 alias sts="slimetrail search"
 
