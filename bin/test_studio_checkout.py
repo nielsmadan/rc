@@ -142,7 +142,7 @@ class StudioCheckoutTests(unittest.TestCase):
             "rc: not deployed", "ac: " + git("log", "-1", "--format=%h %s", cwd=self.opt / "ac"),
             *(f"{tool}: not deployed"
               for tool in ("loadout", "pratfall", "bellhop", "callboard", "slimemold", "ringleader",
-                           "hooklinesinker", "claude", "codex", "pi", "droid", "opencode", "devin",
+                           "hooklinesinker", "claude", "codex", "pi", "droid", "opencode", "devin", "antigravity",
                        "stagedoor", "lightbooth", "curtaincall", "slimetrail", "cadet")),
         ])
 

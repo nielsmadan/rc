@@ -239,6 +239,11 @@ class StudioToolTests(unittest.TestCase):
                 archive.writestr(name, data)
         self.release("anomalyco/opencode", f"v{version}", {"opencode-darwin-arm64.zip": buffer.getvalue()})
 
+    def publish_antigravity(self, version, members=None):
+        self.env["FAKE_TEAM"] = "EQHXZ8M8AV"
+        archive = tarball(members or {"antigravity": b"antigravity binary"})
+        self.release("google-antigravity/antigravity-cli", version, {"agy_cli_mac_arm64.tar.gz": archive})
+
     def publish_main(self, tool, files, marks, side=None):
         """Commits one MARK per entry on main, plus an optional commit on another branch; returns the shas."""
         work = self.sources / f"{tool}-work"
@@ -631,6 +636,26 @@ class StudioToolTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("opencode-darwin-arm64.zip has no opencode binary", result.stderr)
 
+    def test_installs_antigravity_signed_by_google(self):
+        self.publish_antigravity("1.6.2")
+        result = self.run_tool("install", "antigravity", "1.6.2")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.opt / "bin/agy").read_bytes(), b"antigravity binary")
+        self.assertEqual((self.opt / "tools/antigravity/1.6.2/bin/agy").stat().st_mode & 0o777, 0o755)
+
+    def test_refuses_an_antigravity_tarball_whose_digest_does_not_match(self):
+        self.publish_antigravity("1.6.2")
+        self.write("github/google-antigravity/antigravity-cli/releases/download/1.6.2/agy_cli_mac_arm64.tar.gz", b"tampered")
+        result = self.run_tool("install", "antigravity", "1.6.2")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"sha256 {sha256(b'tampered')}", result.stderr)
+
+    def test_refuses_an_antigravity_tarball_without_the_binary(self):
+        self.publish_antigravity("1.6.2", members={"README.md": b"hi"})
+        result = self.run_tool("install", "antigravity", "1.6.2")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("agy_cli_mac_arm64.tar.gz has no antigravity binary", result.stderr)
+
     def test_installs_devin_signed_by_cognition(self):
         self.publish_devin("3000.17.16")
         result = self.run_tool("install", "devin", "3000.17.16")
@@ -836,7 +861,7 @@ class StudioToolTests(unittest.TestCase):
     def test_status_lists_every_tool(self):
         self.assertEqual(self.run_tool("status").stdout.splitlines(), [
             f"{tool}: not deployed"
-            for tool in ("loadout", "pratfall", "bellhop", "callboard", "slimemold", "ringleader", "hooklinesinker", "claude", "codex", "pi", "droid", "opencode", "devin",
+            for tool in ("loadout", "pratfall", "bellhop", "callboard", "slimemold", "ringleader", "hooklinesinker", "claude", "codex", "pi", "droid", "opencode", "devin", "antigravity",
                          "stagedoor", "lightbooth", "curtaincall", "slimetrail", "cadet")])
 
 

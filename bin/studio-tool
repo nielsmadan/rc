@@ -25,6 +25,7 @@ bin/studio-checkout. Installs an exact release of one of these tools under
   droid              Factory's release binary and its published sha256
   opencode           Anomaly's GitHub release zip
   devin              Cognition's release bundle, by its manifest's sha256
+  antigravity        Google's GitHub release tarball
   stagedoor          GitHub release wheel, dependencies locked by its uv.lock
   curtaincall        the same
   slimetrail         the same
@@ -73,7 +74,7 @@ GPG="${STUDIO_TOOL_GPG:-/opt/homebrew/bin/gpg}"
 GPGV="${STUDIO_TOOL_GPGV:-/opt/homebrew/bin/gpgv}"
 CODESIGN="${STUDIO_TOOL_CODESIGN:-/usr/bin/codesign}"
 
-TOOL_NAMES="loadout pratfall bellhop callboard slimemold ringleader hooklinesinker claude codex pi droid opencode devin stagedoor lightbooth curtaincall slimetrail cadet"
+TOOL_NAMES="loadout pratfall bellhop callboard slimemold ringleader hooklinesinker claude codex pi droid opencode devin antigravity stagedoor lightbooth curtaincall slimetrail cadet"
 # Anthropic's release signing key and the publishers' Apple team IDs.
 CLAUDE_KEY_FPR=31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
 CLAUDE_TEAM=Q6L2SF6YDW
@@ -81,6 +82,7 @@ CODEX_TEAM=2DC432GLL2
 DROID_TEAM=SW6TL4V6Q5
 OPENCODE_TEAM=5NZ4Q7NXJ4
 DEVIN_TEAM=83Z2LHX6XW
+ANTIGRAVITY_TEAM=EQHXZ8M8AV
 PI_PACKAGE=@earendil-works/pi-coding-agent
 VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$'
 KEEP=3
@@ -103,6 +105,7 @@ command_of() {
     pratfall) echo prat ;;
     ringleader) echo rl ;;
     curtaincall) echo curtains ;;
+    antigravity) echo agy ;;
     *) echo "$1" ;;
   esac
 }
@@ -509,6 +512,17 @@ install_opencode() {
   /usr/bin/unzip -q "$WORK/$asset" opencode -d "$dir/bin" || die "$asset has no opencode binary"
   chmod 755 "$dir/bin/opencode"
   check_team "$dir/bin/opencode" "$OPENCODE_TEAM"
+}
+
+install_antigravity() {
+  local v="$1" dir="$2" asset=agy_cli_mac_arm64.tar.gz
+  fetch "$GITHUB/google-antigravity/antigravity-cli/releases/download/$v/$asset" "$WORK/$asset" || die "no antigravity release $v"
+  check_sha256 "$(github_digest google-antigravity/antigravity-cli "$v" "$asset")" "$WORK/$asset"
+  mkdir -p "$dir/bin"
+  /usr/bin/tar -xzf "$WORK/$asset" -C "$WORK" antigravity 2>/dev/null || die "$asset has no antigravity binary"
+  mv "$WORK/antigravity" "$dir/bin/agy"
+  chmod 755 "$dir/bin/agy"
+  check_team "$dir/bin/agy" "$ANTIGRAVITY_TEAM"
 }
 
 complete_marker() { echo "$TOOLS/$1/$2/.studio-tool-complete"; }

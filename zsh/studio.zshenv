@@ -12,10 +12,11 @@ unset _d
 export PATH
 # ~/.colima/default/colima.yaml links to the deploy-owned copy, which `colima start` would rewrite.
 export COLIMA_SAVE_CONFIG=0
-# The deploy pins claude, pi and opencode; these stop their own updates and checks for a newer release.
+# The deploy pins claude, pi, opencode and agy; these stop their own updates and checks for a newer release.
 export DISABLE_UPDATES=1
 export PI_SKIP_VERSION_CHECK=1
 export OPENCODE_DISABLE_AUTOUPDATE=1
+export AGY_CLI_DISABLE_AUTO_UPDATE=true
 # A forwarded agent socket dies with its ssh connection, while tmux panes and what runs in them
 # keep its path. A terminal login over ssh points a fixed path at its live socket and uses that.
 _s="$HOME/.local/state/ssh-agent/current"
