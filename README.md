@@ -111,6 +111,9 @@ when `/etc/rc-profile` exists, so you can ignore them.
 `tailssh <host>` is a zsh function, not a script. It runs `ssh` to one of my own
 machines through its Tailscale IP, which is hard-coded in `.zshrc`.
 
+`sshmold [<agent>]` is a zsh function too. It attaches to an agent's session on the
+Studio (`ssh -t studio slimemold attach <agent>`); without a name it shows the menu.
+
 ### update-tools
 
 `bin/update-tools` updates global mise CLI tools, Homebrew packages and GUI apps,
