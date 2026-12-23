@@ -416,8 +416,8 @@ if [ "$MACHINE_PROFILE" = studio ]; then
     load_agent com.nielsmadan.slimemold-resources "$SLIMEMOLD_RESOURCES_PLIST"
   fi
   # The fleet's web view and Telegram gateway, each kept running by launchd.
-  # And the state committer, every 30 minutes, and callboard's federation worker.
-  for service in lightbooth stagedoor-serve stagedoor-relay fleet-state-sync callboard-federation; do
+  # And the state committer, every 30 minutes, callboard's federation worker and cadet's server.
+  for service in lightbooth stagedoor-serve stagedoor-relay fleet-state-sync callboard-federation cadet-server; do
     service_plist="$HOME/Library/LaunchAgents/com.nielsmadan.$service.plist"
     link "$service-agent" "launchd/com.nielsmadan.$service.plist" "$service_plist"
     is_skipped "$service-agent" || load_agent "com.nielsmadan.$service" "$service_plist"

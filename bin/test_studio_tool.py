@@ -250,6 +250,7 @@ class StudioToolTests(unittest.TestCase):
         work.mkdir(parents=True)
         git("init", "--quiet", "-b", "main", cwd=work)
         for name, text in files.items():
+            (work / name).parent.mkdir(parents=True, exist_ok=True)
             (work / name).write_text(text)
         shas = []
         for mark in marks:
@@ -711,6 +712,30 @@ class StudioToolTests(unittest.TestCase):
         says = subprocess.run([str(self.opt / "bin/cadet")], capture_output=True, text=True).stdout.strip()
         self.assertEqual(says, "cadet first")
         self.assertEqual(self.log.read_text().splitlines(), ["cargo 1.10.0-fake build --quiet --release --locked --bin cadet"])
+
+    def test_installs_cadet_server_beside_cadet_when_the_commit_has_it(self):
+        server = {"Cargo.lock": "", "crates/server/Cargo.toml": '[[bin]]\nname = "cadet-server"\n'}
+        shas = self.publish_main("cadet", server, ["first"])
+        result = self.run_tool("install", "cadet", shas[0][:7])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        says = subprocess.run([str(self.opt / "bin/cadet-server")], capture_output=True, text=True).stdout.strip()
+        self.assertEqual(says, "cadet-server first")
+        self.assertEqual(self.log.read_text().splitlines(), [
+            "cargo 1.10.0-fake build --quiet --release --locked --bin cadet",
+            "cargo 1.10.0-fake build --quiet --release --locked --bin cadet-server",
+        ])
+
+    def test_a_rollback_to_a_cadet_without_the_server_removes_its_command(self):
+        self.publish_universal_binary("cadet", "0.1.0")
+        self.assertEqual(self.run_tool("install", "cadet", "0.1.0").returncode, 0)
+        server = {"Cargo.lock": "", "crates/server/Cargo.toml": '[[bin]]\nname = "cadet-server"\n'}
+        shas = self.publish_main("cadet", server, ["first"])
+        self.assertEqual(self.run_tool("install", "cadet", shas[0][:7]).returncode, 0)
+        self.assertTrue((self.opt / "bin/cadet-server").is_symlink())
+        result = self.run_tool("rollback", "cadet")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.current("cadet"), "0.1.0")
+        self.assertFalse((self.opt / "bin/cadet-server").is_symlink())
 
     def test_refuses_a_commit_for_a_tool_that_is_only_released(self):
         result = self.run_tool("install", "pi", "abc1234")

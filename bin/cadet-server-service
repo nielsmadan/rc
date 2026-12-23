@@ -1,0 +1,20 @@
+#!/bin/sh
+# Starts cadet-server for its LaunchAgent on the Studio: loopback only, with its
+# token read from a private file so it is in neither the plist nor the arguments.
+set -eu
+token_file="$HOME/.config/cadet-server/token"
+data_dir="$HOME/Library/Application Support/CadetServer"
+if [ ! -f "$token_file" ]; then
+    echo "cadet-server-service: no token at $token_file; not starting"
+    exit 0
+fi
+mode="$(stat -f %Lp "$token_file")"
+if [ "$mode" != 600 ]; then
+    echo "cadet-server-service: $token_file has mode $mode, wants 600; not starting"
+    exit 0
+fi
+umask 077
+mkdir -p "$data_dir"
+CADET_SERVER_TOKEN="$(cat "$token_file")"
+export CADET_SERVER_TOKEN
+exec "${CADET_SERVER_BIN:-/opt/bin/cadet-server}" --bind "${CADET_SERVER_BIND:-127.0.0.1:7485}" --db "$data_dir/cadet.db"

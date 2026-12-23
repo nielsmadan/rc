@@ -53,6 +53,7 @@ AGENT_FILES=(
   "com.nielsmadan.stagedoor-relay launchd/com.nielsmadan.stagedoor-relay.plist bin/fleet-service"
   "com.nielsmadan.fleet-state-sync launchd/com.nielsmadan.fleet-state-sync.plist bin/fleet-service bin/fleet-state-sync"
   "com.nielsmadan.callboard-federation launchd/com.nielsmadan.callboard-federation.plist"
+  "com.nielsmadan.cadet-server launchd/com.nielsmadan.cadet-server.plist bin/fleet-service bin/cadet-server-service"
 )
 
 # Tool versions that this user's running processes still use, as --keep pins.
@@ -109,6 +110,9 @@ rebuild() {
       ;;
     lightbooth)
       reload_agent com.nielsmadan.lightbooth || failed=1
+      ;;
+    cadet)
+      reload_agent com.nielsmadan.cadet-server || failed=1
       ;;
   esac
   [ "$failed" = 0 ] || echo "studio-deploy: $1 is deployed, but re-rendering failed; fix it and deploy $1 again" >&2

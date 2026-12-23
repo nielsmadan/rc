@@ -160,6 +160,11 @@ echo "{self.opt}/tools/claude/2.1.0/bin/claude"
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(calls[-1], "sudo -n /usr/local/libexec/studio-load-agent reload com.nielsmadan.lightbooth")
 
+    def test_cadet_restarts_its_server_through_the_helper(self):
+        result, calls = self.run_script("cadet", "abc123")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls[-1], "sudo -n /usr/local/libexec/studio-load-agent reload com.nielsmadan.cadet-server")
+
     def test_a_refused_reload_loads_the_agent_again(self):
         self.env["STUDIO_TEST_RELOAD_STATUS"] = "1"
         result, calls = self.run_script("lightbooth", "abc123")
