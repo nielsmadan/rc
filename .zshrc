@@ -268,7 +268,7 @@ tailssh() {
   ssh -o "HostName=$tailscale_host" "$@"
 }
 
-sshmold() {
+moldgo() {
   ssh -t studio slimemold attach "${(q)@}"
 }
 
