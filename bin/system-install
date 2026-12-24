@@ -163,7 +163,10 @@ ensure_deploy_dirs() {
 
 ensure_sudoers_rule() {
   local rule tmp
-  rule="$SHARED_USER ALL=($DEPLOY_USER) NOPASSWD: $DEPLOYED_RC/bin/studio-checkout
+  # sudo would otherwise pass the caller's PATH and HOME to what runs as another user.
+  rule="Cmnd_Alias STUDIO_RC = $DEPLOYED_RC/bin/studio-checkout, $LOAD_AGENT_HELPER
+Defaults!STUDIO_RC secure_path=\"/usr/bin:/bin:/usr/sbin:/sbin\", always_set_home
+$SHARED_USER ALL=($DEPLOY_USER) NOPASSWD: $DEPLOYED_RC/bin/studio-checkout
 $SHARED_USER ALL=(root) NOPASSWD: $LOAD_AGENT_HELPER"
   if [ "$CHECK" = 0 ] && [ "$(sudo cat "$SUDOERS_FILE" 2>/dev/null)" = "$rule" ]; then
     printf 'skip %s (up to date)\n' "$SUDOERS_FILE"
