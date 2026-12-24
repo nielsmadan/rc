@@ -1,11 +1,10 @@
-import os
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parent / "cadet-server-service"
-FAKE_SERVER = '#!/bin/sh\nprintf "%s\\n" "token=$CADET_SERVER_TOKEN" "$@"\n'
+FAKE_SERVER = '#!/bin/sh\nprintf "%s\\n" "token=$CADET_SERVER_TOKEN" "$@" "umask=$(umask)"\n'
 
 
 class CadetServerServiceTests(unittest.TestCase):
@@ -28,10 +27,10 @@ class CadetServerServiceTests(unittest.TestCase):
         self.token.chmod(0o600)
         result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stderr)
-        data = self.home / "Library/Application Support/CadetServer"
+        config = SCRIPT.parent.parent / "studio/cadet-server.toml"
         self.assertEqual(result.stdout.splitlines(),
-                         ["token=s3cret", "--bind", "127.0.0.1:7485", "--db", f"{data}/cadet.db"])
-        self.assertEqual(os.stat(data).st_mode & 0o777, 0o700)
+                         ["token=s3cret", "--bind", "127.0.0.1:7485", "--config", str(config), "umask=0022"])
+        self.assertEqual(config.read_text(), 'projects = ["fleet"]\n')
 
     def test_without_a_token_it_says_so_and_starts_nothing(self):
         result = self.run_script()

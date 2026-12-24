@@ -53,7 +53,7 @@ AGENT_FILES=(
   "com.nielsmadan.stagedoor-relay launchd/com.nielsmadan.stagedoor-relay.plist bin/fleet-service"
   "com.nielsmadan.fleet-state-sync launchd/com.nielsmadan.fleet-state-sync.plist bin/fleet-service bin/fleet-state-sync"
   "com.nielsmadan.callboard-federation launchd/com.nielsmadan.callboard-federation.plist"
-  "com.nielsmadan.cadet-server launchd/com.nielsmadan.cadet-server.plist bin/fleet-service bin/cadet-server-service"
+  "com.nielsmadan.cadet-server launchd/com.nielsmadan.cadet-server.plist bin/fleet-service bin/cadet-server-service studio/cadet-server.toml"
 )
 
 # Tool versions that this user's running processes still use, as --keep pins.
