@@ -137,6 +137,10 @@ cd / || exit 1
 step 3600 env "${mise_env[@]}" mise upgrade --global --no-prune --minimum-release-age "$RELEASE_AGE" "${excludes[@]}"
 # The shims follow whatever mise installed, even after a failed upgrade.
 step 300 env "${mise_env[@]}" mise reshim --system
+# Only admin can write the bytecode cache here; without it every start compiles its imports.
+for python in "$SYSTEM_MISE_DIR"/installs/python/[0-9]*.[0-9]*.[0-9]*/bin/python3; do
+  [ -x "$python" ] && [ ! -L "${python%/bin/python3}" ] && step 600 "$python" -m compileall -q "${python%/bin/python3}/lib"
+done
 # Some installs unpack group-writable as admin:staff, and the shared user is in staff.
 step 600 chmod -R go-w "$SYSTEM_MISE_DIR/installs"
 

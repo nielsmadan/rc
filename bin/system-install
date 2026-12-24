@@ -372,6 +372,10 @@ if command -v mise >/dev/null 2>&1 || [ "$CHECK" = 1 ]; then
   for native in "$SYSTEM_MISE_DIR"/installs/npm-agent-browser/*/node_modules/.mise/agent-browser@*/node_modules/agent-browser/bin/agent-browser-darwin-*; do
     [ -f "$native" ] && [ ! -x "$native" ] && run chmod 755 "$native"
   done
+  # Only admin can write the bytecode cache here; without it every start compiles its imports.
+  for python in "$SYSTEM_MISE_DIR"/installs/python/[0-9]*.[0-9]*.[0-9]*/bin/python3; do
+    [ -x "$python" ] && [ ! -L "${python%/bin/python3}" ] && run "$python" -m compileall -q "${python%/bin/python3}/lib"
+  done
   # Some installs unpack group-writable as admin:staff, and the shared user is in staff.
   run chmod -R go-w "$SYSTEM_MISE_DIR/installs"
 else

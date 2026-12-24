@@ -111,6 +111,20 @@ class SystemInstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"+ chmod 755 {native}", result.stdout)
 
+    def test_check_compiles_the_standard_library_of_each_system_python(self):
+        home = self.mise / "installs/python/3.14.7"
+        (home / "bin").mkdir(parents=True)
+        python = home / "bin/python3"
+        python.write_text("#!/bin/sh\n")
+        python.chmod(0o755)
+        (self.mise / "installs/python/latest").symlink_to("3.14.7")
+        result, _ = self.run_script("--check", "--profile", "studio")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            [line for line in result.stdout.splitlines() if "compileall" in line],
+            [f"+ {python} -m compileall -q {home}/lib"],
+        )
+
     def test_check_removes_group_write_from_the_system_mise_installs(self):
         result, _ = self.run_script("--check", "--profile", "studio")
         self.assertEqual(result.returncode, 0, result.stderr)
