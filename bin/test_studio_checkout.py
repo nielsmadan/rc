@@ -107,6 +107,28 @@ class StudioCheckoutTests(unittest.TestCase):
         self.assertEqual(refused.returncode, 1)
         self.assertIn(f"no commit '{main}'", refused.stderr)
 
+    def test_runs_no_command_from_the_callers_path(self):
+        stubs = Path(self.temp.name) / "stubs"
+        stubs.mkdir()
+        ran = stubs / "ran"
+        (stubs / "git").write_text(f'#!/bin/sh\ntouch "{ran}"\n')
+        (stubs / "git").chmod(0o755)
+        self.env["PATH"] = f"{stubs}:{self.env['PATH']}"
+        result = self.run_script("ac")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.head(), self.main[1])
+        self.assertFalse(ran.exists())
+
+    def test_ignores_git_attributes_in_the_callers_home(self):
+        home = Path(self.temp.name) / "home"
+        (home / ".config/git").mkdir(parents=True)
+        (home / ".config/git/attributes").write_text("* working-tree-encoding=UTF-16\n")
+        self.env["HOME"] = str(home)
+        self.env.pop("XDG_CONFIG_HOME", None)
+        result = self.run_script("ac")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.opt / "ac" / "file").read_bytes(), b"1\n")
+
     def test_refuses_option_like_refs_and_unknown_repos(self):
         self.assertIn("invalid ref", self.run_script("ac", "--upload-pack=x").stderr)
         self.assertIn("unknown repo or tool 'notes'", self.run_script("notes", "1.2.3").stderr)
