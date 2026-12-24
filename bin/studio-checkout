@@ -13,12 +13,13 @@ usage: studio-checkout <repo> [<ref>]
        studio-checkout --status [<repo|tool>...]
 
 The deploy user's half of bin/studio-deploy: puts a pinned checkout of <repo>
-(rc or ac) at /opt/<repo>, which is what the Mac Studio runs. It is the only
+(rc, ac or fleet) at /opt/<repo>, which is what the Mac Studio runs. It is the only
 command the shared user may run as deploy (/etc/sudoers.d/studio-deploy); run
 studio-deploy instead, which also re-renders what reads the checkout.
 
-<ref> defaults to the tip of the repo's default branch (rc: master, ac: main),
-and only a commit on that branch is accepted.
+<ref> defaults to the tip of the repo's default branch (rc: master; ac, fleet: main),
+and only a commit on that branch is accepted. fleet is private: it is fetched over ssh
+with the read-only key that admin installs at /etc/studio/fleet-deploy-key.
 Each checkout records the commit it replaced; --rollback goes back to it.
 A tool (loadout, pratfall, bellhop, callboard, slimemold, ringleader, hooklinesinker, claude,
 codex, pi, droid, opencode, devin, antigravity, stagedoor, lightbooth, curtaincall, slimetrail,
@@ -30,6 +31,9 @@ EOF
 
 ROOT="${RC_DEPLOY_ROOT:-/opt}"
 ORIGIN_BASE="${STUDIO_DEPLOY_ORIGIN_BASE:-https://github.com/nielsmadan}"
+FLEET_ORIGIN="${STUDIO_DEPLOY_FLEET_ORIGIN:-git@github.com:quantumcraftio/fleet.git}"
+FLEET_KEY="${STUDIO_DEPLOY_FLEET_KEY:-/etc/studio/fleet-deploy-key}"
+KNOWN_HOSTS="$(cd "${BASH_SOURCE[0]%/*}/.." && pwd)/studio/github_known_hosts"
 # The caller's git config and HOME belong to the shared user, whom agents can edit.
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
 umask 022
@@ -39,18 +43,25 @@ remote() {
   case "$1" in
     rc) echo "$ORIGIN_BASE/rc.git master" ;;
     ac) echo "$ORIGIN_BASE/agentic-coding.git main" ;;
+    fleet) echo "$FLEET_ORIGIN main" ;;
     *) return 1 ;;
   esac
 }
 
 die() { printf 'studio-checkout: %s\n' "$*" >&2; exit 1; }
 
+# Only this key and GitHub's pinned host key count, never an agent or config of the caller's.
+use_fleet_key() {
+  [ -r "$FLEET_KEY" ] || die "no readable key at $FLEET_KEY; admin installs it (see AGENTS.md)"
+  export GIT_SSH_COMMAND="ssh -F /dev/null -i $FLEET_KEY -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$KNOWN_HOSTS -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519"
+}
+
 # Anything that isn't a repo is studio-tool's to accept or refuse.
 TOOL="${BASH_SOURCE[0]%/*}/studio-tool"
 is_repo() { remote "$1" >/dev/null; }
 
 repo_dir() {
-  remote "$1" >/dev/null || die "unknown repo '$1' (known: rc, ac)"
+  remote "$1" >/dev/null || die "unknown repo '$1' (known: rc, ac, fleet)"
   echo "$ROOT/$1"
 }
 
@@ -94,6 +105,7 @@ deploy() {
     -*|*..*) die "invalid ref '$ref'" ;;
   esac
   [[ "$ref" =~ ^[A-Za-z0-9._/-]+$ ]] || die "invalid ref '$ref'"
+  [ "$repo" != fleet ] || use_fleet_key
   fetch "$dir" "$url" "$branch"
   commit="$(git -C "$dir" rev-parse --verify --quiet "$ref^{commit}")" || die "no commit '$ref' in $repo"
   on_branch "$dir" "$commit" "$branch" || die "$ref ($commit) is not on origin/$branch; only commits on $repo's $branch are deployed"
@@ -151,7 +163,7 @@ case "${1:-}" in
     ;;
   --status)
     shift
-    if [ $# -gt 0 ]; then status "$@"; else status rc ac; "$TOOL" status; fi
+    if [ $# -gt 0 ]; then status "$@"; else status rc ac fleet; "$TOOL" status; fi
     ;;
   ""|-*) usage >&2; exit 2 ;;
   *)

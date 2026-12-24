@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -41,6 +42,7 @@ class StudioCheckoutTests(unittest.TestCase):
         git("commit", "--quiet", "-am", "side", cwd=work)
         self.side = git("rev-parse", "HEAD", cwd=work)
         git("push", "--quiet", "origin", "side", cwd=work)
+        self.script = SCRIPT
         self.env = {
             **os.environ,
             "RC_DEPLOY_ROOT": str(self.opt),
@@ -64,7 +66,7 @@ class StudioCheckoutTests(unittest.TestCase):
 
     def run_script(self, *args):
         return subprocess.run(
-            ["/bin/bash", str(SCRIPT), *args],
+            ["/bin/bash", str(self.script), *args],
             env=self.env, capture_output=True, text=True, timeout=30,
         )
 
@@ -129,6 +131,59 @@ class StudioCheckoutTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.opt / "ac" / "file").read_bytes(), b"1\n")
 
+    def use_fleet_origin(self):
+        (self.opt / "fleet").mkdir()
+        root = Path(self.temp.name)
+        self.key, self.ssh_log = root / "key", root / "ssh.log"
+        ssh = root / "stubs/ssh"
+        ssh.parent.mkdir()
+        ssh.write_text(f"""#!/bin/sh
+printf '%s\\n' "$@" > "{self.ssh_log}"
+for command; do :; done
+exec sh -c "$command"
+""")
+        ssh.chmod(0o755)
+        path = "PATH=/usr/bin:"
+        text = SCRIPT.read_text()
+        self.assertEqual(text.count(path), 1)
+        self.script = root / "rc/bin/studio-checkout"
+        self.script.parent.mkdir(parents=True)
+        self.script.write_text(text.replace(path, f"PATH={ssh.parent}:/usr/bin:"))
+        shutil.copytree(SCRIPT.parents[1] / "studio", root / "rc/studio")
+        self.env.update({
+            "STUDIO_DEPLOY_FLEET_ORIGIN": f"git@github.com:{self.origins}/agentic-coding.git",
+            "STUDIO_DEPLOY_FLEET_KEY": str(self.key),
+        })
+
+    def test_fetches_fleet_with_only_its_own_key_and_the_pinned_host_key(self):
+        self.use_fleet_origin()
+        self.key.write_text("key\n")
+        result = self.run_script("fleet")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(git("rev-parse", "HEAD", cwd=self.opt / "fleet"), self.main[1])
+        used = self.ssh_log.read_text().splitlines()
+        self.assertEqual(used[used.index("-F") + 1], "/dev/null")
+        self.assertEqual(used[used.index("-i") + 1], str(self.key))
+        self.assertLessEqual({"IdentitiesOnly=yes", "IdentityAgent=none", "StrictHostKeyChecking=yes"}, set(used))
+        [hosts] = [a.split("=", 1)[1] for a in used if a.startswith("UserKnownHostsFile=")]
+        self.assertRegex(Path(hosts).read_text(), r"\Agithub\.com ssh-ed25519 \S+\n\Z")
+
+    def test_refuses_fleet_without_a_key_and_a_commit_not_on_its_main(self):
+        self.use_fleet_origin()
+        missing = self.run_script("fleet")
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn(f"no readable key at {self.key}", missing.stderr)
+        self.assertFalse(self.ssh_log.exists())
+        self.key.write_text("key\n")
+        refused = self.run_script("fleet", self.side)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn(f"no commit '{self.side}'", refused.stderr)
+
+    def test_ac_is_fetched_without_ssh(self):
+        self.use_fleet_origin()
+        self.assertEqual(self.run_script("ac").returncode, 0)
+        self.assertFalse(self.ssh_log.exists())
+
     def test_refuses_option_like_refs_and_unknown_repos(self):
         self.assertIn("invalid ref", self.run_script("ac", "--upload-pack=x").stderr)
         self.assertIn("unknown repo or tool 'notes'", self.run_script("notes", "1.2.3").stderr)
@@ -162,6 +217,7 @@ class StudioCheckoutTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(), [
             "rc: not deployed", "ac: " + git("log", "-1", "--format=%h %s", cwd=self.opt / "ac"),
+            "fleet: not deployed",
             *(f"{tool}: not deployed"
               for tool in ("loadout", "pratfall", "bellhop", "callboard", "slimemold", "ringleader",
                            "hooklinesinker", "claude", "codex", "pi", "droid", "opencode", "devin", "antigravity",

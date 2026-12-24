@@ -71,7 +71,7 @@ class SystemInstallTests(unittest.TestCase):
     def test_check_gives_deploy_the_tool_dirs_and_links_the_update_locks(self):
         result, _ = self.run_script("--check", "--profile", "studio")
         self.assertEqual(result.returncode, 0, result.stderr)
-        for name in ("tools", "bin"):
+        for name in ("fleet", "tools", "bin"):
             self.assertIn(f"+ sudo install -d -o deploy -g staff -m 755 {self.opt}/{name}", result.stdout)
         self.assertIn(f"+ sudo ln -sfn {self.opt}/rc/studio/codex-requirements.toml /etc/codex/requirements.toml",
                       result.stdout)

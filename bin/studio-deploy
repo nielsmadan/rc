@@ -10,17 +10,21 @@ usage: studio-deploy <repo> [<ref>]
        studio-deploy --restore <tool> <version>
        studio-deploy --status [<repo|tool>...]
 
-Deploys rc or ac, or an exact release of loadout, pratfall, bellhop, callboard,
+Deploys rc, ac or fleet, or an exact release of loadout, pratfall, bellhop, callboard,
 slimemold, ringleader, hooklinesinker, claude, codex, pi, droid, opencode, devin, antigravity,
 stagedoor, lightbooth, curtaincall, slimetrail or cadet, on the Mac Studio, run as the shared user. The checkout
 at /opt/<repo>, or the install under /opt/tools/<tool>, happens as the deploy user (bin/studio-checkout,
 through sudo); then this re-renders, as you, what reads it:
-  ac, loadout     /opt/ac/sync.sh --profile studio, then /opt/ac/bin/fleet-sync
+  ac, loadout     /opt/ac/sync.sh --profile studio, then the fleet's sync
+  fleet           the fleet's sync; until it has taken over the fleet's homes, ac's
+                  fleet-sync before it, so that they are current when it does
   rc              /opt/rc/install.sh
   hooklinesinker  registers Juggler's consumer, whose sink is the MacBook's
                   Juggler through ssh's RemoteForward 7483
+The fleet's sync is /opt/fleet/bin/fleet-sync, or /opt/ac/bin/fleet-sync while there is
+no /opt/fleet.
 
-<ref> defaults to the tip of the repo's default branch (rc: master, ac: main),
+<ref> defaults to the tip of the repo's default branch (rc: master; ac, fleet: main),
 and only a commit on that branch is accepted.
 loadout, pratfall, bellhop, callboard, slimemold, ringleader, stagedoor,
 curtaincall, lightbooth, hooklinesinker, slimetrail and cadet also deploy from a
@@ -90,12 +94,29 @@ reload_changed_agents() {
   return "$failed"
 }
 
+fleet_sync() {
+  if [ -x "$ROOT/fleet/bin/fleet-sync" ]; then "$ROOT/fleet/bin/fleet-sync"; else "$ROOT/ac/bin/fleet-sync"; fi
+}
+
+# Loadout's registration for the fleet's homes, which fleet-sync writes.
+fleet_took_over() {
+  grep -qxF "source = \"$ROOT/fleet\"" "${FLEET_HOME:-$HOME/fleet/harness}/config/loadout/config.toml" 2>/dev/null
+}
+
 rebuild() {
   local failed=0
   case "$1" in
     ac|loadout)
       "$ROOT/ac/sync.sh" --profile studio || failed=1
-      "$ROOT/ac/bin/fleet-sync" || failed=1
+      fleet_sync || failed=1
+      ;;
+    fleet)
+      if [ ! -x "$ROOT/fleet/bin/fleet-sync" ]; then
+        echo "studio-deploy: this fleet commit has no bin/fleet-sync; the fleet still renders from ac" >&2
+        failed=1
+      else
+        { fleet_took_over || "$ROOT/ac/bin/fleet-sync"; } && fleet_sync || failed=1
+      fi
       ;;
     rc)
       "$ROOT/rc/install.sh" || failed=1
