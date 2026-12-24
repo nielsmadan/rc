@@ -10,6 +10,7 @@ PLIST_DIR=/opt/rc/launchd
 TRUSTED_OWNERS="root deploy"
 LAUNCHCTL=/bin/launchctl
 REQUIRED_EUID=0
+BOOTOUT_POLL=0.5
 
 usage() {
   echo "usage: sudo $0 load|reload|unload <label>" >&2
@@ -49,6 +50,12 @@ case "$action" in
   unload|reload)
     if loaded; then
       "$LAUNCHCTL" bootout "$domain/$label" || die "could not boot out $domain/$label"
+      # bootout returns before the service is gone, and bootstrap is refused until it is.
+      for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+        loaded || break
+        sleep "$BOOTOUT_POLL"
+      done
+      ! loaded || die "$domain/$label is still loaded after the bootout"
     fi
     ;;
 esac

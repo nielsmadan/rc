@@ -11,7 +11,11 @@ LABEL = "com.nielsmadan.colima-watchdog"
 
 LAUNCHCTL = """#!/bin/sh
 echo "launchctl $*" >> "$STUB_LOG"
-if [ "$1" = print ]; then [ -n "$STUB_LOADED" ]; exit; fi
+if [ "$1" = print ]; then
+  [ -n "$STUB_LOADED" ] || exit 1
+  [ -z "$STUB_GONE_AFTER" ] && exit 0
+  [ "$(grep -c "^launchctl print" "$STUB_LOG")" -le "$STUB_GONE_AFTER" ]; exit
+fi
 exit "${STUB_STATUS:-0}"
 """
 
@@ -42,6 +46,7 @@ class StudioLoadAgentTests(unittest.TestCase):
             ('TRUSTED_OWNERS="root deploy"', f'TRUSTED_OWNERS="{trusted}"'),
             ("LAUNCHCTL=/bin/launchctl", f"LAUNCHCTL={launchctl}"),
             ("REQUIRED_EUID=0", f"REQUIRED_EUID={os.getuid()}"),
+            ("BOOTOUT_POLL=0.5", "BOOTOUT_POLL=0"),
         ]:
             self.assertEqual(text.count(old), 1, old)
             text = text.replace(old, new)
@@ -71,15 +76,25 @@ class StudioLoadAgentTests(unittest.TestCase):
         self.assertIn("already loaded", result.stdout)
         self.assertEqual(calls, [f"launchctl print gui/{self.uid}/{LABEL}"])
 
-    def test_reload_boots_out_then_bootstraps(self):
+    def test_reload_bootstraps_only_once_the_bootout_has_finished(self):
         self.env["STUB_LOADED"] = "1"
+        self.env["STUB_GONE_AFTER"] = "3"
         result, calls = self.run_helper("reload", LABEL)
         self.assertEqual(result.returncode, 0, result.stderr)
+        printed = f"launchctl print gui/{self.uid}/{LABEL}"
         self.assertEqual(calls, [
-            f"launchctl print gui/{self.uid}/{LABEL}",
+            printed,
             f"launchctl bootout gui/{self.uid}/{LABEL}",
+            printed, printed, printed, printed,
             f"launchctl bootstrap gui/{self.uid} {self.plist}",
         ])
+
+    def test_reload_gives_up_when_the_agent_never_unloads(self):
+        self.env["STUB_LOADED"] = "1"
+        result, calls = self.run_helper("reload", LABEL)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("still loaded after the bootout", result.stderr)
+        self.assertEqual(calls[-1], f"launchctl print gui/{self.uid}/{LABEL}")
 
     def test_loads_the_slimemold_clock(self):
         label = "com.nielsmadan.slimemold-tick"
