@@ -1,5 +1,8 @@
 #!/bin/bash
 set -euo pipefail
+# sudo keeps the caller's PATH and HOME, and this runs as deploy. git reads attributes under HOME.
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export HOME=/var/empty XDG_CONFIG_HOME=/var/empty
 
 usage() {
   cat <<'EOF'
