@@ -21,6 +21,9 @@
         <string>/opt/bin:/opt/homebrew/bin:/usr/bin:/bin</string>
         <key>AGY_CLI_DISABLE_AUTO_UPDATE</key>
         <string>true</string>
+        <!-- agy keeps a separate login for ssh sessions, and ~/.gemini on the Studio has only that one. -->
+        <key>SSH_CONNECTION</key>
+        <string>127.0.0.1 0 127.0.0.1 0</string>
     </dict>
     <key>StartInterval</key>
     <integer>600</integer>
