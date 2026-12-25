@@ -58,6 +58,7 @@ class StudioDeployTests(unittest.TestCase):
             path.chmod(0o755)
         self.env = {
             "PATH": f"{stubs}:/usr/bin:/bin",
+            "HOME": str(root / "home"),
             "RC_DEPLOY_ROOT": str(self.opt),
             "STUDIO_TEST_LOG": str(self.log),
         }
@@ -79,6 +80,46 @@ class StudioDeployTests(unittest.TestCase):
             "sync.sh --profile studio",
             "fleet-sync ",
         ])
+
+    def deployed_fleet(self, source=None, status=0):
+        sync = self.opt / "fleet/bin/fleet-sync"
+        sync.parent.mkdir(parents=True)
+        sync.write_text(LOGGER.replace("$(basename \"$0\")", "fleet's fleet-sync").replace("STATUS:-0", f"STATUS:-{status}"))
+        sync.chmod(0o755)
+        if source:
+            config = Path(self.env["HOME"]) / "fleet/harness/config/loadout/config.toml"
+            config.parent.mkdir(parents=True)
+            config.write_text(f'source = "{source}"\nprofile = "studio-agents"\n')
+
+    def test_ac_renders_the_fleet_from_its_own_checkout_once_there_is_one(self):
+        self.deployed_fleet()
+        result, calls = self.run_script("ac")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls[2:], ["sync.sh --profile studio", "fleet's fleet-sync "])
+
+    def test_a_fleet_deploy_brings_the_homes_up_to_date_from_ac_until_it_took_over(self):
+        self.deployed_fleet(source=self.opt / "ac")
+        result, calls = self.run_script("fleet")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls[1:], ["studio-checkout fleet", "fleet-sync ", "fleet's fleet-sync "])
+
+    def test_a_fleet_deploy_after_the_takeover_renders_only_from_its_checkout(self):
+        self.deployed_fleet(source=self.opt / "fleet")
+        result, calls = self.run_script("fleet")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls[1:], ["studio-checkout fleet", "fleet's fleet-sync "])
+
+    def test_a_fleet_commit_without_a_sync_fails_and_renders_nothing(self):
+        result, calls = self.run_script("fleet")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("has no bin/fleet-sync", result.stderr)
+        self.assertEqual(calls[1:], ["studio-checkout fleet"])
+
+    def test_a_fleet_sync_that_fails_fails_the_deploy(self):
+        self.deployed_fleet(source=self.opt / "fleet", status=1)
+        result, _ = self.run_script("fleet")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("fleet is deployed, but re-rendering failed", result.stderr)
 
     def test_loadout_installs_as_deploy_then_renders_both_profiles(self):
         result, calls = self.run_script("loadout", "0.9.4")
