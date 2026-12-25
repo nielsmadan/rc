@@ -115,6 +115,11 @@ machines through its Tailscale IP, which is hard-coded in `.zshrc`.
 `moldgo [<agent>]` is a zsh function too. It attaches to an agent's session on the
 Studio (`ssh -t studio slimemold attach <agent>`); without a name it shows the menu.
 
+`moldfork <agent>` opens a copy of that agent's conversation on the Studio in a session of
+its own (`slimemold attach <agent> --fork`): the agent itself is not interrupted and the copy
+gets none of its messages. The same command returns to a copy that still runs; add `--new`
+for another. Closing Claude ends the copy.
+
 ### update-tools
 
 `bin/update-tools` updates global mise CLI tools, Homebrew packages and GUI apps,
