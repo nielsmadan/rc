@@ -10,9 +10,10 @@ RELEASE_AGE=3d
 # Upgrading these under a running server, VM or session breaks it: they change
 # deliberately, with a restart (see AGENTS.md).
 PINNED_FORMULAE=(tmux colima lima et mosh)
-# Pi runs on node 24, and agent-browser needs `agent-browser install` as the
-# shared user afterwards: both change through rc and a deploy.
-MISE_EXCLUDED=(node npm:agent-browser)
+# Pi runs on node 24, agent-browser needs `agent-browser install` as the shared
+# user afterwards, and the fleet's worker profile is tested against one nono
+# version: all three change through rc and a deploy.
+MISE_EXCLUDED=(node npm:agent-browser github:nolabs-ai/nono)
 
 usage() {
   cat <<'EOF'

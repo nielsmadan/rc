@@ -19,7 +19,3 @@ not_found_auto_install = false
 # own, since cargo writes its registry there: admin's is the system one
 # (system-install and admin.zshrc), the shared user's ~/.cargo links its proxies.
 rust.rustup_home = "/usr/local/share/mise/rustup"
-
-[tools]
-# Pinned: the fleet's worker profile is tested against this version.
-"github:nolabs-ai/nono" = "0.84.0"

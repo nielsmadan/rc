@@ -77,7 +77,7 @@ class SystemUpgradeTests(unittest.TestCase):
             "brew pin tmux",
             "brew upgrade --formula --yes",
             "brew upgrade --cask --greedy --yes",
-            "mise upgrade --global --no-prune --minimum-release-age 3d -x node -x npm:agent-browser",
+            "mise upgrade --global --no-prune --minimum-release-age 3d -x node -x npm:agent-browser -x github:nolabs-ai/nono",
             "mise reshim --system",
             "chmod -R go-w /sys/mise/installs",
         ])
