@@ -2,7 +2,6 @@
 # into /etc/mise/conf.d/, next to the shared list in /etc/mise/config.toml.
 [settings]
 disable_tools = [
-  "github:nolabs-ai/nono",                 # agents run without a sandbox there
   "npm:@earendil-works/pi-coding-agent",   # the deploy pins the harnesses
   "terraform",
   "kubectl",
