@@ -25,6 +25,9 @@
         <key>SSH_CONNECTION</key>
         <string>127.0.0.1 0 127.0.0.1 0</string>
     </dict>
+    <!-- In the desktop session agy ignores SSH_CONNECTION and asks for a sign-in. -->
+    <key>LimitLoadToSessionType</key>
+    <string>Background</string>
     <key>StartInterval</key>
     <integer>600</integer>
     <key>RunAtLoad</key>

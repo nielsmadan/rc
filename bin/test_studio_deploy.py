@@ -24,6 +24,7 @@ exec "$@"
 LAUNCHCTL = """#!/bin/sh
 echo "launchctl $*" >> "$STUDIO_TEST_LOG"
 [ "$1" = managername ] && echo Background
+case "$1 $2" in "print user/"*) exit "${STUDIO_TEST_USER_DOMAIN_STATUS:-1}" ;; esac
 exit 0
 """
 
@@ -181,6 +182,7 @@ echo "{self.opt}/tools/claude/2.1.0/bin/claude"
         self.assertEqual(calls[1:], [
             "studio-checkout rc",
             "install.sh ",
+            f"launchctl print user/{uid}/com.nielsmadan.colima-watchdog",
             f"launchctl print gui/{uid}/com.nielsmadan.colima-watchdog",
             "launchctl managername",
             "sudo -n /usr/local/libexec/studio-load-agent reload com.nielsmadan.colima-watchdog",
@@ -191,9 +193,22 @@ echo "{self.opt}/tools/claude/2.1.0/bin/claude"
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(calls[1:], [
             "studio-checkout callboard 0.4.1",
+            f"launchctl print user/{os.getuid()}/com.nielsmadan.callboard-federation",
             f"launchctl print gui/{os.getuid()}/com.nielsmadan.callboard-federation",
             "launchctl managername",
             "sudo -n /usr/local/libexec/studio-load-agent reload com.nielsmadan.callboard-federation",
+        ])
+
+    def test_an_agent_in_the_user_domain_is_reloaded_there_without_the_helper(self):
+        self.env["STUDIO_TEST_USER_DOMAIN_STATUS"] = "0"
+        result, calls = self.run_script("lightbooth", "abc123")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        domain = f"user/{os.getuid()}"
+        label = "com.nielsmadan.lightbooth"
+        self.assertEqual(calls[2:], [
+            f"launchctl print {domain}/{label}",
+            f"launchctl bootout {domain}/{label}",
+            f"launchctl bootstrap {domain} {self.env['HOME']}/Library/LaunchAgents/{label}.plist",
         ])
 
     def test_lightbooth_restarts_its_service_through_the_helper(self):
