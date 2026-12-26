@@ -30,7 +30,7 @@ class CadetServerServiceTests(unittest.TestCase):
         config = SCRIPT.parent.parent / "studio/cadet-server.toml"
         self.assertEqual(result.stdout.splitlines(),
                          ["token=s3cret", "--bind", "127.0.0.1:7485", "--config", str(config), "umask=0022"])
-        self.assertEqual(config.read_text(), 'projects = ["fleet"]\n')
+        self.assertEqual(config.read_text(), 'projects = ["fleet", "cadet", "messaging", "lightbooth"]\n')
 
     def test_without_a_token_it_says_so_and_starts_nothing(self):
         result = self.run_script()

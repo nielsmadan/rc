@@ -1,1 +1,1 @@
-projects = ["fleet"]
+projects = ["fleet", "cadet", "messaging", "lightbooth"]
