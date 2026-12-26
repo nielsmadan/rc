@@ -1,1 +1,1 @@
-projects = ["fleet", "cadet", "messaging", "lightbooth"]
+# Without a `projects` key the server shares every project of this machine.
