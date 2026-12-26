@@ -273,7 +273,7 @@ moldgo() {
 }
 
 moldfork() {
-  ssh -t studio slimemold attach "${(q)@}" --fork
+  ssh -o ClearAllForwardings=yes -t studio slimemold attach "${(q)@}" --fork
 }
 
 # Agent tooling (~/ac): PATH, the sandboxed claude/codex/opencode/pi wrappers,
