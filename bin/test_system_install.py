@@ -150,6 +150,10 @@ class SystemInstallTests(unittest.TestCase):
             "nielsmadan ALL=(root) NOPASSWD: /usr/local/libexec/studio-load-agent\n",
             result.stdout,
         )
+        self.assertIn(
+            'Defaults!STUDIO_RC secure_path="/usr/bin:/bin:/usr/sbin:/sbin", always_set_home\n',
+            result.stdout,
+        )
 
     def test_check_installs_a_root_owned_sshd_terminal_env_drop_in(self):
         result, _ = self.run_script("--check", "--profile", "studio")
