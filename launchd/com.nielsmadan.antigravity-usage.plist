@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.nielsmadan.antigravity-usage</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/opt/rc/bin/fleet-service</string>
+        <string>antigravity-usage</string>
+        <string>/opt/bin/rl</string>
+        <string>usage</string>
+        <string>subscription</string>
+        <string>--source</string>
+        <string>antigravity</string>
+        <string>--refresh</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/bin:/opt/homebrew/bin:/usr/bin:/bin</string>
+        <key>AGY_CLI_DISABLE_AUTO_UPDATE</key>
+        <string>true</string>
+        <!-- agy keeps a separate login for ssh sessions, and ~/.gemini on the Studio has only that one. -->
+        <key>SSH_CONNECTION</key>
+        <string>127.0.0.1 0 127.0.0.1 0</string>
+    </dict>
+    <key>StartInterval</key>
+    <integer>600</integer>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>Nice</key>
+    <integer>5</integer>
+    <key>LowPriorityIO</key>
+    <true/>
+</dict>
+</plist>
