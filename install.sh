@@ -361,7 +361,8 @@ load_background_agent() {
   uid="$(id -u)"
   if launchctl print "gui/$uid/$label" >/dev/null 2>&1 &&
     pending "unload LaunchAgent $label from the desktop session"; then
-    launchctl bootout "gui/$uid/$label" ||
+    launchctl bootout "gui/$uid/$label" 2>/dev/null ||
+      sudo -n "$LOAD_AGENT_HELPER" unload "$label" ||
       echo "warn: could not unload $label from the desktop session"
   fi
   if launchctl print "user/$uid/$label" >/dev/null 2>&1; then

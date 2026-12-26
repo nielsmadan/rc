@@ -71,11 +71,16 @@ pinned_versions() {
 head_of() { git -c safe.directory="$ROOT/$1" -C "$ROOT/$1" rev-parse --verify --quiet HEAD 2>/dev/null; }
 
 reload_agent() {
-  local label="$1" user_domain
+  local label="$1" user_domain tries=0
   user_domain="user/$(id -u)"
   if launchctl print "$user_domain/$label" >/dev/null 2>&1; then
-    launchctl bootout "$user_domain/$label" &&
-      launchctl bootstrap "$user_domain" "$HOME/Library/LaunchAgents/$label.plist" &&
+    # A bootout can return before the agent is gone, and launchd refuses a bootstrap until then.
+    launchctl bootout "$user_domain/$label"
+    while launchctl print "$user_domain/$label" >/dev/null 2>&1 && [ "$tries" -lt 60 ]; do
+      tries=$((tries + 1))
+      sleep "${RC_BOOTOUT_POLL:-0.5}"
+    done
+    launchctl bootstrap "$user_domain" "$HOME/Library/LaunchAgents/$label.plist" &&
       echo "reloaded $label" && return 0
     echo "studio-deploy: could not reload $label" >&2
     return 1

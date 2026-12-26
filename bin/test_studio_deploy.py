@@ -24,7 +24,10 @@ exec "$@"
 LAUNCHCTL = """#!/bin/sh
 echo "launchctl $*" >> "$STUDIO_TEST_LOG"
 [ "$1" = managername ] && echo Background
-case "$1 $2" in "print user/"*) exit "${STUDIO_TEST_USER_DOMAIN_STATUS:-1}" ;; esac
+case "$1 $2" in "print user/"*) 
+  [ -n "$STUDIO_TEST_USER_DOMAIN_PRINTS" ] || exit 1
+  [ "$(grep -c "^launchctl print user/" "$STUDIO_TEST_LOG")" -le "$STUDIO_TEST_USER_DOMAIN_PRINTS" ]; exit ;;
+esac
 exit 0
 """
 
@@ -199,8 +202,9 @@ echo "{self.opt}/tools/claude/2.1.0/bin/claude"
             "sudo -n /usr/local/libexec/studio-load-agent reload com.nielsmadan.callboard-federation",
         ])
 
-    def test_an_agent_in_the_user_domain_is_reloaded_there_without_the_helper(self):
-        self.env["STUDIO_TEST_USER_DOMAIN_STATUS"] = "0"
+    def test_an_agent_in_the_user_domain_is_reloaded_there_once_it_is_gone(self):
+        self.env["STUDIO_TEST_USER_DOMAIN_PRINTS"] = "3"
+        self.env["RC_BOOTOUT_POLL"] = "0"
         result, calls = self.run_script("lightbooth", "abc123")
         self.assertEqual(result.returncode, 0, result.stderr)
         domain = f"user/{os.getuid()}"
@@ -208,6 +212,7 @@ echo "{self.opt}/tools/claude/2.1.0/bin/claude"
         self.assertEqual(calls[2:], [
             f"launchctl print {domain}/{label}",
             f"launchctl bootout {domain}/{label}",
+            *[f"launchctl print {domain}/{label}"] * 3,
             f"launchctl bootstrap {domain} {self.env['HOME']}/Library/LaunchAgents/{label}.plist",
         ])
 
