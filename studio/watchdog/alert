@@ -1,0 +1,7 @@
+#!/bin/sh
+# Sends one alert of the watchdog's (a JSON object on stdin) to the operator's alerts room.
+set -eu
+message=$(/usr/bin/plutil -extract message raw -o - -)
+[ -n "$message" ]
+printf '%s\n' "$message" |
+    /usr/bin/sudo -n -H -u nielsmadan /opt/bin/stagedoor send alerts --from watchdog

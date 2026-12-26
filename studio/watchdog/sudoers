@@ -1,0 +1,2 @@
+Defaults:_watchdog secure_path="/usr/bin:/bin:/usr/sbin:/sbin", always_set_home
+_watchdog ALL=(nielsmadan) NOPASSWD: /opt/bin/slimemold --version, /opt/bin/slimemold health --json, /opt/bin/slimemold selfcheck --json, /opt/bin/stagedoor send alerts --from watchdog
