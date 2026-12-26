@@ -1,0 +1,175 @@
+#!/bin/bash
+# Installs slimemold's watchdog (watchdog/README.md there) as a system service, or takes it out.
+set -euo pipefail
+
+RC_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+SOURCE="${STUDIO_WATCHDOG_SOURCE:-https://github.com/nielsmadan/slimemold.git}"
+ROOT="${STUDIO_WATCHDOG_ROOT:-}"
+SUDO="${STUDIO_WATCHDOG_SUDO:-/usr/bin/sudo}"
+RUST_DIR="${STUDIO_WATCHDOG_RUST:-/usr/local/share/mise}"
+BUILD_DIR="${STUDIO_WATCHDOG_BUILD:-$(getconf DARWIN_USER_TEMP_DIR)}"
+SHARED_USER="${STUDIO_SHARED_USER:-nielsmadan}"
+SERVICE_USER=_watchdog
+LABEL=com.nielsmadan.watchdog
+LIBEXEC="$ROOT/usr/local/libexec/watchdog"
+CONFIG_DIR="$ROOT/etc/watchdog"
+STATE_DIR="$ROOT/var/db/watchdog"
+LOG_DIR="$ROOT/var/log/watchdog"
+SUDOERS="$ROOT/etc/sudoers.d/watchdog"
+PLIST="$ROOT/Library/LaunchDaemons/$LABEL.plist"
+
+usage() {
+  cat >&2 <<EOF
+usage: studio-watchdog install
+       studio-watchdog remove
+
+Run it as the admin account, without sudo; it asks for the password itself.
+
+install  builds the watchdog from the reviewed source that studio/watchdog/source names,
+         installs it with its config, its user and its sudo rules, starts it, and sends
+         one test message to the alerts room. Run it again to update or repair.
+remove   stops it and removes everything install created.
+EOF
+  exit 2
+}
+
+die() { echo "studio-watchdog: $*" >&2; exit 1; }
+
+as_root() { "$SUDO" "$@"; }
+
+free_id() {
+  local used id
+  used=" $({ dscl . -list /Users UniqueID; dscl . -list /Groups PrimaryGroupID; } | awk '{print $2}' | tr '\n' ' ') "
+  for id in $(seq 401 499); do
+    case "$used" in *" $id "*) ;; *) echo "$id"; return ;; esac
+  done
+  return 1
+}
+
+record_id() { dscl . -read "$1" "$2" 2>/dev/null | awk -v key="$2:" '$1 == key { print $2 }'; }
+
+create_user() {
+  local id group field
+  id=$(record_id "/Users/$SERVICE_USER" UniqueID) || true
+  group=$(record_id "/Groups/$SERVICE_USER" PrimaryGroupID) || true
+  id="${id:-${group:-$(free_id)}}" || die "no free ID below 500 for $SERVICE_USER"
+  if [ -z "$group" ]; then
+    group="$id"
+    as_root dseditgroup -q -o create -i "$group" "$SERVICE_USER"
+  fi
+  as_root dscl . -create "/Users/$SERVICE_USER"
+  for field in "UniqueID $id" "PrimaryGroupID $group" "UserShell /usr/bin/false" \
+    "NFSHomeDirectory /var/empty" "RealName Slime Mold watchdog" "Password *" "IsHidden 1"; do
+    as_root dscl . -create "/Users/$SERVICE_USER" "${field%% *}" "${field#* }"
+  done
+}
+
+# Agents merge to slimemold, so root runs only the watchdog/ folder whose git tree this repo names.
+build() {
+  local dir="$1" tree commit found=""
+  tree=$(cat "$RC_DIR/studio/watchdog/source")
+  git clone -q --bare --single-branch --branch main "$SOURCE" "$dir/slimemold.git"
+  for commit in $(git -C "$dir/slimemold.git" log --format=%H main -- watchdog); do
+    if [ "$(git -C "$dir/slimemold.git" rev-parse -q --verify "$commit:watchdog")" = "$tree" ]; then
+      found="$commit"
+      break
+    fi
+  done
+  [ -n "$found" ] || die "slimemold's main has no watchdog/ with the reviewed tree $tree; is it merged?"
+  echo "building the watchdog of slimemold $found"
+  mkdir "$dir/watchdog"
+  git -C "$dir/slimemold.git" archive "$tree" | tar -x -C "$dir/watchdog"
+  (cd "$dir/watchdog" &&
+    RUSTUP_HOME="$RUST_DIR/rustup" CARGO_HOME="${CARGO_HOME:-$RUST_DIR/cargo}" \
+      "$RUST_DIR/cargo/bin/cargo" build --release --locked --quiet)
+}
+
+loaded() { as_root launchctl print "system/$LABEL" >/dev/null 2>&1; }
+
+stop_service() {
+  loaded || return 0
+  as_root launchctl bootout "system/$LABEL"
+  local tries=0
+  while loaded; do
+    tries=$((tries + 1))
+    [ "$tries" -le 30 ] || die "$LABEL is still loaded 30 seconds after it was stopped"
+    sleep 1
+  done
+}
+
+poll_once() {
+  local out status=0
+  out=$(as_root -u "$SERVICE_USER" "$LIBEXEC/watchdog" --config "$CONFIG_DIR/config.toml" run --once 2>&1) || status=1
+  echo "first poll: $out"
+  case "$out" in *"cannot read the installed version"*) status=1 ;; esac
+  return "$status"
+}
+
+start_service() {
+  as_root launchctl bootstrap system "$PLIST"
+  sleep "${STUDIO_WATCHDOG_SETTLE:-5}"
+  as_root launchctl print "system/$LABEL" | grep -q 'state = running' ||
+    die "$LABEL does not stay running; see $LOG_DIR/watchdog.log"
+}
+
+install_watchdog() {
+  local dir
+  [ "$(id -u)" -ne 0 ] || die "run it without sudo"
+  [ -d "$ROOT/etc/slimemold" ] || die "$ROOT/etc/slimemold is missing; run system-install first"
+  # Cargo obeys a .cargo/config.toml in any parent folder, so never build below /tmp.
+  dir=$(mktemp -d "$BUILD_DIR/studio-watchdog.XXXXXX")
+  # shellcheck disable=SC2064
+  trap "rm -rf '$dir'" EXIT
+  build "$dir"
+  /usr/sbin/visudo -cqf "$RC_DIR/studio/watchdog/sudoers" || die "the sudo rules do not validate"
+
+  create_user
+  stop_service
+  as_root install -d -o root -g wheel -m 755 "$LIBEXEC" "$CONFIG_DIR"
+  as_root install -d -o "$SERVICE_USER" -g wheel -m 755 "$STATE_DIR" "$LOG_DIR"
+  as_root install -o root -g wheel -m 755 "$dir/watchdog/target/release/watchdog" "$LIBEXEC/watchdog"
+  as_root install -o root -g wheel -m 755 "$RC_DIR/studio/watchdog/alert" "$LIBEXEC/alert"
+  as_root install -o root -g wheel -m 644 "$RC_DIR/studio/watchdog/config.toml" "$CONFIG_DIR/config.toml"
+  as_root install -o root -g wheel -m 440 "$RC_DIR/studio/watchdog/sudoers" "$SUDOERS"
+  as_root install -o root -g wheel -m 644 "$dir/watchdog/launchd/$LABEL.plist" "$PLIST"
+  local polled=yes
+  poll_once || polled=no
+  start_service
+  [ "$polled" = yes ] || die "it is running, but its first poll as $SERVICE_USER failed (above); repair that and run install again"
+
+  echo "installed:"
+  printf '  %s\n' "$LIBEXEC/watchdog" "$LIBEXEC/alert" "$CONFIG_DIR/config.toml" "$SUDOERS" \
+    "$PLIST" "$STATE_DIR (state)" "$LOG_DIR (log)" "the hidden user $SERVICE_USER"
+  "$LIBEXEC/watchdog" --config "$CONFIG_DIR/config.toml" status
+  if echo '{"message": "Test: the watchdog is installed and can reach this room. Nothing to do."}' |
+    as_root -u "$SERVICE_USER" "$LIBEXEC/alert"; then
+    echo "a test message is on its way to the alerts room"
+  else
+    echo "studio-watchdog: it runs, but the test message could not be sent (is $SHARED_USER logged in?)" >&2
+  fi
+  echo "to take it out again: $RC_DIR/bin/studio-watchdog remove"
+}
+
+remove_watchdog() {
+  [ "$(id -u)" -ne 0 ] || die "run it without sudo"
+  stop_service
+  as_root rm -f "$PLIST" "$SUDOERS"
+  as_root rm -rf "$LIBEXEC" "$CONFIG_DIR" "$STATE_DIR" "$LOG_DIR"
+  if dscl . -read "/Users/$SERVICE_USER" >/dev/null 2>&1; then
+    as_root dscl . -delete "/Users/$SERVICE_USER"
+  fi
+  if dscl . -read "/Groups/$SERVICE_USER" >/dev/null 2>&1; then
+    as_root dseditgroup -q -o delete "$SERVICE_USER"
+  fi
+  echo "removed the watchdog, its config, state and log, its sudo rules and the user $SERVICE_USER"
+}
+
+# sudo -u keeps the folder, and the service users cannot read admin's.
+cd /
+[ $# -ge 1 ] || usage
+action="$1"; shift
+case "$action" in
+  install) [ $# -eq 0 ] || usage; install_watchdog ;;
+  remove) [ $# -eq 0 ] || usage; remove_watchdog ;;
+  *) usage ;;
+esac

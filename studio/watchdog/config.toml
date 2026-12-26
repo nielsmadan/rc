@@ -1,0 +1,18 @@
+# /etc/watchdog/config.toml, installed by bin/studio-watchdog. The keys are described in
+# slimemold's watchdog/README.md. studio-fleet owns the pause marker, so there are no pause or
+# resume commands: the watchdog reads the marker and stays silent while it exists.
+state_dir = "/var/db/watchdog"
+clock_policy = "/etc/slimemold/clock.toml"
+
+poll_interval_secs = 300
+command_timeout_secs = 120
+selfcheck_deadline_secs = 300
+window_secs = 86400
+failed_runs_for_rollback = 1
+missed_slots_for_rollback = 1
+
+[commands]
+version = ["/usr/bin/sudo", "-n", "-H", "-u", "nielsmadan", "/opt/bin/slimemold", "--version"]
+health = ["/usr/bin/sudo", "-n", "-H", "-u", "nielsmadan", "/opt/bin/slimemold", "health", "--json"]
+selfcheck = ["/usr/bin/sudo", "-n", "-H", "-u", "nielsmadan", "/opt/bin/slimemold", "selfcheck", "--json"]
+alert = ["/usr/local/libexec/watchdog/alert"]
