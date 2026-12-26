@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.nielsmadan.codex-usage</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/opt/rc/bin/fleet-service</string>
+        <string>codex-usage</string>
+        <string>/opt/rc/bin/usage-account-refresh</string>
+        <string>codex</string>
+        <string>fleet</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/bin:/opt/homebrew/bin:/usr/bin:/bin</string>
+    </dict>
+    <key>LimitLoadToSessionType</key>
+    <string>Background</string>
+    <key>StartInterval</key>
+    <integer>600</integer>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>Nice</key>
+    <integer>5</integer>
+    <key>LowPriorityIO</key>
+    <true/>
+</dict>
+</plist>

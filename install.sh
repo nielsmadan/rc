@@ -449,6 +449,11 @@ if [ "$MACHINE_PROFILE" = studio ]; then
   link antigravity-usage-agent launchd/com.nielsmadan.antigravity-usage.plist "$ANTIGRAVITY_USAGE_PLIST"
   is_skipped antigravity-usage-agent ||
     load_background_agent com.nielsmadan.antigravity-usage "$ANTIGRAVITY_USAGE_PLIST"
+  # The same for the fleet's Codex account.
+  CODEX_USAGE_PLIST="$HOME/Library/LaunchAgents/com.nielsmadan.codex-usage.plist"
+  link codex-usage-agent launchd/com.nielsmadan.codex-usage.plist "$CODEX_USAGE_PLIST"
+  is_skipped codex-usage-agent ||
+    load_background_agent com.nielsmadan.codex-usage "$CODEX_USAGE_PLIST"
 fi
 # The MacBook's end of callboard's federation with the Studio, on a machine whose callboard
 # config names the Studio as a peer: the reverse tunnel the Studio delivers through, and the

@@ -59,6 +59,7 @@ AGENT_FILES=(
   "com.nielsmadan.callboard-federation launchd/com.nielsmadan.callboard-federation.plist"
   "com.nielsmadan.cadet-server launchd/com.nielsmadan.cadet-server.plist bin/fleet-service bin/cadet-server-service studio/cadet-server.toml"
   "com.nielsmadan.antigravity-usage launchd/com.nielsmadan.antigravity-usage.plist bin/fleet-service"
+  "com.nielsmadan.codex-usage launchd/com.nielsmadan.codex-usage.plist bin/fleet-service bin/usage-account-refresh"
 )
 
 # Tool versions that this user's running processes still use, as --keep pins.
