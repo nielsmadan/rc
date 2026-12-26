@@ -354,6 +354,28 @@ load_agent() {
   fi
 }
 
+# Loads an agent whose plist is limited to Background sessions into user/<uid>, which its
+# owner can do from any session, and takes it out of the desktop session if it is there.
+load_background_agent() {
+  local label="$1" plist="$2" uid
+  uid="$(id -u)"
+  if launchctl print "gui/$uid/$label" >/dev/null 2>&1 &&
+    pending "unload LaunchAgent $label from the desktop session"; then
+    launchctl bootout "gui/$uid/$label" 2>/dev/null ||
+      sudo -n "$LOAD_AGENT_HELPER" unload "$label" ||
+      echo "warn: could not unload $label from the desktop session"
+  fi
+  if launchctl print "user/$uid/$label" >/dev/null 2>&1; then
+    say "skip $label agent (already loaded)"
+  elif pending "load LaunchAgent $label"; then
+    if launchctl bootstrap "user/$uid" "$plist"; then
+      echo "loaded LaunchAgent $label"
+    else
+      echo "warn: could not load $label"
+    fi
+  fi
+}
+
 # Minute-by-minute memory/CPU sampler. launchd only picks up a new agent at login,
 # so load it now too; a failed load warns rather than aborting the rest of the run.
 RESOURCE_LOG_PLIST="$HOME/Library/LaunchAgents/com.nielsmadan.resource-log.plist"
@@ -416,13 +438,17 @@ if [ "$MACHINE_PROFILE" = studio ]; then
     load_agent com.nielsmadan.slimemold-resources "$SLIMEMOLD_RESOURCES_PLIST"
   fi
   # The fleet's web view and Telegram gateway, each kept running by launchd.
-  # And the state committer, every 30 minutes, callboard's federation worker, cadet's server,
-  # and the refresh of Antigravity's saved allowance, every 10 minutes.
-  for service in lightbooth stagedoor-serve stagedoor-relay fleet-state-sync callboard-federation cadet-server antigravity-usage; do
+  # And the state committer, every 30 minutes, callboard's federation worker and cadet's server.
+  for service in lightbooth stagedoor-serve stagedoor-relay fleet-state-sync callboard-federation cadet-server; do
     service_plist="$HOME/Library/LaunchAgents/com.nielsmadan.$service.plist"
     link "$service-agent" "launchd/com.nielsmadan.$service.plist" "$service_plist"
     is_skipped "$service-agent" || load_agent "com.nielsmadan.$service" "$service_plist"
   done
+  # The refresh of Antigravity's saved allowance, every 10 minutes.
+  ANTIGRAVITY_USAGE_PLIST="$HOME/Library/LaunchAgents/com.nielsmadan.antigravity-usage.plist"
+  link antigravity-usage-agent launchd/com.nielsmadan.antigravity-usage.plist "$ANTIGRAVITY_USAGE_PLIST"
+  is_skipped antigravity-usage-agent ||
+    load_background_agent com.nielsmadan.antigravity-usage "$ANTIGRAVITY_USAGE_PLIST"
 fi
 # The MacBook's end of callboard's federation with the Studio, on a machine whose callboard
 # config names the Studio as a peer: the reverse tunnel the Studio delivers through, and the
