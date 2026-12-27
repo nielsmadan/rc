@@ -276,6 +276,12 @@ moldfork() {
   ssh -o ClearAllForwardings=yes -t studio slimemold attach "${(q)@}" --fork
 }
 
+moldnabu() {
+  local -a topic
+  [[ -n $* ]] && topic=("--topic=${(q)*}")
+  ssh -o ClearAllForwardings=yes -t studio slimemold attach nabu --side "${topic[@]}"
+}
+
 # Agent tooling (~/ac): PATH, the sandboxed claude/codex/opencode/pi wrappers,
 # and the SOPS_* paths below them. Sourced first so anything here can override
 # it — but do not redefine those four wrappers, or the sandbox stops applying.
