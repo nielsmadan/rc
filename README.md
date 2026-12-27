@@ -107,6 +107,7 @@ when `/etc/rc-profile` exists, so you can ignore them.
 - `resource-log`: per-minute memory and CPU sampler, run by a LaunchAgent
 - `colima-watchdog`: keeps the Colima VM up, run by a LaunchAgent
 - `slimemold-clock`: Slime Mold's scheduler tick every five minutes on the Studio, run by a LaunchAgent
+- `slimemold-waiting`: loads the GitHub tokens and rebuilds Slime Mold's list of what waits for the operator; `slimemold waiting serve`, kept running on the Studio by a LaunchAgent, starts it when `slimemold waiting refresh` asks
 - `cadet-server-service`: cadet's server on the Studio, loopback only, run by a LaunchAgent; it serves the projects listed in `studio/cadet-server.toml` from their Markdown files
 
 `tailssh <host>` is a zsh function, not a script. It runs `ssh` to one of my own

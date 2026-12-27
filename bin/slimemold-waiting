@@ -1,0 +1,14 @@
+#!/bin/sh
+# `slimemold waiting serve` starts this for a request: it loads the two GitHub tokens and rebuilds
+# the list of what waits for the operator. The log holds the last run only.
+umask 077
+log="$HOME/Library/Logs/slimemold/waiting-collect.log"
+mkdir -p "${log%/*}"
+: >"$log"
+token() {
+    SOPS_AGE_KEY_FILE="$HOME/.config/sops/age/keys.txt" \
+        /usr/local/share/mise/installs/sops/latest/sops decrypt --extract "[\"$1\"]" \
+        "$HOME/.config/sops/secrets.yaml" 2>>"$log" || :
+}
+GH_TOKEN=$(token GH_TOKEN) GH_TOKEN_QUANTUMCRAFTIO=$(token GH_TOKEN_QUANTUMCRAFTIO) \
+    /opt/bin/slimemold waiting collect --as-clock >>"$log" 2>&1

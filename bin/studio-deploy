@@ -51,6 +51,7 @@ AGENT_FILES=(
   "com.nielsmadan.colima-watchdog launchd/com.nielsmadan.colima-watchdog.plist bin/colima-watchdog"
   "com.nielsmadan.resource-log launchd/com.nielsmadan.resource-log.plist"
   "com.nielsmadan.slimemold-tick launchd/com.nielsmadan.slimemold-tick.plist"
+  "com.nielsmadan.slimemold-waiting launchd/com.nielsmadan.slimemold-waiting.plist bin/fleet-service bin/slimemold-waiting"
   "com.nielsmadan.slimemold-resources launchd/com.nielsmadan.slimemold-resources.plist"
   "com.nielsmadan.lightbooth launchd/com.nielsmadan.lightbooth.plist bin/fleet-service"
   "com.nielsmadan.stagedoor-serve launchd/com.nielsmadan.stagedoor-serve.plist bin/fleet-service"
