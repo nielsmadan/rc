@@ -120,6 +120,11 @@ its own (`slimemold attach <agent> --fork`): the agent itself is not interrupted
 gets none of its messages. The same command returns to a copy that still runs; add `--new`
 for another. Closing Claude ends the copy.
 
+`moldnabu [<topic>]` opens a new, empty discussion session with nabu's role on the Studio
+(`slimemold attach nabu --side`), beside any others already open, whether nabu runs or not.
+Several words form one topic. `/exit` ends the session; closing the terminal does not, and
+`moldgo` lists the open ones with their topic.
+
 ### update-tools
 
 `bin/update-tools` updates global mise CLI tools, Homebrew packages and GUI apps,
