@@ -170,7 +170,8 @@ main() {
     return 2
   fi
   [ -n "${repo:-}" ] && before="$(head_of "$repo")"
-  sudo -n -u deploy "$ROOT/rc/bin/studio-checkout" "$@" $(pinned_versions "$@") || return
+  # The deploy account cannot read every folder the caller may stand in, and pip fails there.
+  (cd / && sudo -n -u deploy "$ROOT/rc/bin/studio-checkout" "$@" $(pinned_versions "$@")) || return
   [ -n "${repo:-}" ] || return 0
   rebuild "$repo" "${before:-}"
 }

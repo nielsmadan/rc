@@ -85,6 +85,16 @@ class StudioDeployTests(unittest.TestCase):
             "fleet-sync ",
         ])
 
+    def test_the_checkout_runs_from_the_root_folder(self):
+        checkout = self.opt / "rc/bin/studio-checkout"
+        checkout.write_text('#!/bin/sh\necho "studio-checkout in $(pwd)" >> "$STUDIO_TEST_LOG"\n')
+        result = subprocess.run(
+            ["/bin/bash", str(SCRIPT), "ac", "abc123"],
+            env=self.env, capture_output=True, text=True, timeout=15, cwd=self.temp.name,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("studio-checkout in /", self.log.read_text().splitlines())
+
     def deployed_fleet(self, source=None, status=0):
         sync = self.opt / "fleet/bin/fleet-sync"
         sync.parent.mkdir(parents=True)
