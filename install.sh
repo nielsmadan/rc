@@ -318,6 +318,18 @@ if [ "$MACHINE_PROFILE" = studio ]; then
     fi
   done
 fi
+# gh finds an extension only in its own folder, so link admin's copy of gh-actions-lock there.
+if [ "$MACHINE_PROFILE" = studio ]; then
+  extension="${MISE_SYSTEM_DATA_DIR:-/usr/local/share/mise}/installs/github-github-gh-actions-lock/latest"
+  dest="${XDG_DATA_HOME:-$HOME/.local/share}/gh/extensions/gh-actions-lock"
+  if [ "$(readlink "$dest" 2>/dev/null)" = "$extension" ]; then
+    say "skip $dest (already linked)"
+  elif [ -e "$dest" ] || [ -L "$dest" ]; then
+    echo "warn: $dest exists; leaving it in place of $extension"
+  elif pending "link $dest -> $extension"; then
+    mkdir -p "${dest%/*}" && ln -s "$extension" "$dest" && echo "link $dest -> $extension"
+  fi
+fi
 # Standalone helper scripts. ~/.local/bin is already on PATH from .zshrc.
 link yt-transcript    bin/yt-transcript ~/.local/bin/yt-transcript
 link video-frames     bin/video-frames  ~/.local/bin/video-frames
