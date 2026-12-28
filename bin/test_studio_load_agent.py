@@ -13,9 +13,11 @@ LAUNCHCTL = """#!/bin/sh
 echo "launchctl $*" >> "$STUB_LOG"
 if [ "$1" = print ]; then
   [ -n "$STUB_LOADED" ] || exit 1
+  printf '\tstate = running\n\n\texit timeout = %s\n' "${STUB_EXIT_TIMEOUT:-5}"
   [ -z "$STUB_GONE_AFTER" ] && exit 0
   [ "$(grep -c "^launchctl print" "$STUB_LOG")" -le "$STUB_GONE_AFTER" ]; exit
 fi
+[ "$1" = bootout ] && exit "${STUB_BOOTOUT_STATUS:-0}"
 exit "${STUB_STATUS:-0}"
 """
 
@@ -27,6 +29,8 @@ class StudioLoadAgentTests(unittest.TestCase):
         root = Path(self.temp.name)
         self.plists = root / "launchd"
         self.plists.mkdir(mode=0o755)
+        self.fleet_plists = root / "fleet-launchd"
+        self.fleet_plists.mkdir(mode=0o755)
         self.plist = self.plists / f"{LABEL}.plist"
         self.plist.write_text("<plist/>\n")
         self.plist.chmod(0o644)
@@ -42,11 +46,12 @@ class StudioLoadAgentTests(unittest.TestCase):
     def write_helper(self, trusted, launchctl):
         text = SCRIPT.read_text()
         for old, new in [
-            ("PLIST_DIR=/opt/rc/launchd", f"PLIST_DIR={self.plists}"),
+            ('PLIST_DIRS="/opt/rc/launchd /opt/fleet/launch/launchd"', f'PLIST_DIRS="{self.plists} {self.fleet_plists}"'),
             ('TRUSTED_OWNERS="root deploy"', f'TRUSTED_OWNERS="{trusted}"'),
             ("LAUNCHCTL=/bin/launchctl", f"LAUNCHCTL={launchctl}"),
             ("REQUIRED_EUID=0", f"REQUIRED_EUID={os.getuid()}"),
             ("BOOTOUT_POLL=0.5", "BOOTOUT_POLL=0"),
+            ("BOOTOUT_MARGIN=10", "BOOTOUT_MARGIN=1"),
         ]:
             self.assertEqual(text.count(old), 1, old)
             text = text.replace(old, new)
@@ -83,11 +88,30 @@ class StudioLoadAgentTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         printed = f"launchctl print gui/{self.uid}/{LABEL}"
         self.assertEqual(calls, [
-            printed,
+            printed, printed,
             f"launchctl bootout gui/{self.uid}/{LABEL}",
-            printed, printed, printed, printed,
+            printed, printed, printed,
             f"launchctl bootstrap gui/{self.uid} {self.plist}",
         ])
+
+    def test_reload_waits_as_long_as_the_service_may_take_to_stop(self):
+        self.env.update(STUB_LOADED="1", STUB_GONE_AFTER="50", STUB_EXIT_TIMEOUT="30")
+        result, calls = self.run_helper("reload", LABEL)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls[-1], f"launchctl bootstrap gui/{self.uid} {self.plist}")
+
+    def test_reload_waits_when_the_bootout_is_still_in_progress(self):
+        self.env.update(STUB_LOADED="1", STUB_GONE_AFTER="4", STUB_BOOTOUT_STATUS="36")
+        result, calls = self.run_helper("reload", LABEL)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls[-1], f"launchctl bootstrap gui/{self.uid} {self.plist}")
+
+    def test_reload_stops_when_the_bootout_fails(self):
+        self.env.update(STUB_LOADED="1", STUB_BOOTOUT_STATUS="5")
+        result, calls = self.run_helper("reload", LABEL)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("could not boot out", result.stderr)
+        self.assertEqual(calls[-1], f"launchctl bootout gui/{self.uid}/{LABEL}")
 
     def test_reload_gives_up_when_the_agent_never_unloads(self):
         self.env["STUB_LOADED"] = "1"
@@ -118,6 +142,30 @@ class StudioLoadAgentTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(calls[-1], f"launchctl bootstrap gui/{self.uid} {plist}")
 
+    def test_loads_an_agent_that_the_fleet_repo_ships(self):
+        plist = self.fleet_plists / self.plist.name
+        self.plist.rename(plist)
+        result, calls = self.run_helper("load", LABEL)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls[-1], f"launchctl bootstrap gui/{self.uid} {plist}")
+
+    def test_works_when_the_fleet_repo_ships_no_agents(self):
+        self.fleet_plists.rmdir()
+        result, calls = self.run_helper("load", LABEL)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls[-1], f"launchctl bootstrap gui/{self.uid} {self.plist}")
+
+    def test_unloads_an_agent_whose_plist_is_gone(self):
+        self.plist.unlink()
+        self.env.update(STUB_LOADED="1", STUB_GONE_AFTER="3")
+        result, calls = self.run_helper("unload", LABEL)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([call for call in calls if " print " not in call],
+                         [f"launchctl bootout gui/{self.uid}/{LABEL}"])
+
+    def test_unload_refuses_a_label_outside_the_namespace(self):
+        self.assert_refused(["unload", "com.example.other"], 2, "usage:")
+
     def test_a_failed_bootstrap_exits_1(self):
         self.env["STUB_STATUS"] = "5"
         result, _ = self.run_helper("load", LABEL)
@@ -141,6 +189,23 @@ class StudioLoadAgentTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("is missing", result.stderr)
         self.assertEqual(calls, [])
+
+    def test_refuses_an_agent_that_both_repos_ship(self):
+        (self.fleet_plists / self.plist.name).write_text("<plist/>\n")
+        for action in ("load", "reload"):
+            with self.subTest(action):
+                self.assert_refused([action, LABEL], 1, "is in both")
+
+    def test_refuses_a_fleet_plist_others_can_write(self):
+        plist = self.fleet_plists / self.plist.name
+        self.plist.rename(plist)
+        plist.chmod(0o646)
+        self.assert_refused(["load", LABEL], 1, "writable by group or others (646)")
+
+    def test_refuses_a_fleet_plist_dir_the_group_can_write(self):
+        self.plist.rename(self.fleet_plists / self.plist.name)
+        self.fleet_plists.chmod(0o775)
+        self.assert_refused(["load", LABEL], 1, "writable by group or others (775)")
 
     def test_refuses_a_path_given_as_the_label(self):
         self.assert_refused(["load", str(self.plist)], 2, "usage:")
@@ -176,6 +241,11 @@ class StudioLoadAgentTests(unittest.TestCase):
         real = self.plists / "real.plist"
         self.plist.rename(real)
         self.plist.symlink_to(real)
+        self.assert_refused(["load", LABEL], 1, "is a symlink")
+
+    def test_refuses_a_symlink_to_a_plist_that_is_gone(self):
+        self.plist.unlink()
+        self.plist.symlink_to(self.plists / "gone.plist")
         self.assert_refused(["load", LABEL], 1, "is a symlink")
 
     def test_refuses_a_plist_owned_by_someone_untrusted(self):

@@ -1,20 +1,21 @@
 #!/bin/bash
-# Loads one of rc's LaunchAgents into the sudo caller's GUI login, which only root can
-# do from outside it (ssh). system-install installs a root-owned copy for the sudoers
-# rule. launchd.plist(5): "for agents, the UserName key is ignored", so none runs as root.
+# Loads one of rc's or the fleet repo's LaunchAgents into the sudo caller's GUI login,
+# which only root can do from outside it (ssh). system-install installs a root-owned copy
+# for the sudoers rule. launchd.plist(5): "for agents, the UserName key is ignored", so none runs as root.
 set -euo pipefail
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 
 # Trusted constants; the tests rewrite these in a copy.
-PLIST_DIR=/opt/rc/launchd
+PLIST_DIRS="/opt/rc/launchd /opt/fleet/launch/launchd"
 TRUSTED_OWNERS="root deploy"
 LAUNCHCTL=/bin/launchctl
 REQUIRED_EUID=0
 BOOTOUT_POLL=0.5
+BOOTOUT_MARGIN=10
 
 usage() {
   echo "usage: sudo $0 load|reload|unload <label>" >&2
-  echo "label: com.nielsmadan.<name>, with its plist in $PLIST_DIR" >&2
+  echo "label: com.nielsmadan.<name>, with its plist in one of: $PLIST_DIRS" >&2
   exit 2
 }
 
@@ -23,25 +24,35 @@ die() { echo "studio-load-agent: $*" >&2; exit 1; }
 [ $# -eq 2 ] || usage
 action="$1" label="$2"
 case "$action" in load|reload|unload) ;; *) usage ;; esac
-# Any agent rc ships: the checks below require its plist in the protected $PLIST_DIR.
+# Any agent these repos ship: the checks below require its plist in a protected directory.
 [[ "$label" =~ ^com\.nielsmadan\.[a-z0-9][a-z0-9-]*$ ]] || usage
 
 [ "$(id -u)" = "$REQUIRED_EUID" ] || die "run it through sudo"
 uid="${SUDO_UID:-}"
 case "$uid" in ''|*[!0-9]*) die "SUDO_UID is not a uid: '$uid'" ;; esac
-[ "$uid" != 0 ] || die "root has no agents of rc's"
+[ "$uid" != 0 ] || die "root has no agents here"
 id -un "$uid" >/dev/null 2>&1 || die "no user with uid $uid"
 
-# The plist and its directory must be ones the caller can't change.
-for path in "$PLIST_DIR" "$PLIST_DIR/$label.plist"; do
-  [ ! -L "$path" ] || die "$path is a symlink"
-  [ -e "$path" ] || die "$path is missing"
-  read -r owner mode <<<"$(stat -f '%Su %Lp' "$path")"
-  case " $TRUSTED_OWNERS " in *" $owner "*) ;; *) die "$path belongs to $owner, not one of: $TRUSTED_OWNERS" ;; esac
-  case "$mode" in *[2367]?|*[2367]) die "$path is writable by group or others ($mode)" ;; esac
-done
-plist="$PLIST_DIR/$label.plist"
-[ -f "$plist" ] || die "$plist is not a file"
+# An unload reads no plist, so it also works for an agent whose plist is gone.
+if [ "$action" != unload ]; then
+  PLIST_DIR=""
+  for dir in $PLIST_DIRS; do
+    [ -e "$dir/$label.plist" ] || [ -L "$dir/$label.plist" ] || continue
+    [ -z "$PLIST_DIR" ] || die "$label.plist is in both $PLIST_DIR and $dir"
+    PLIST_DIR="$dir"
+  done
+  [ -n "$PLIST_DIR" ] || die "$label.plist is missing from: $PLIST_DIRS"
+
+  # The plist and its directory must be ones the caller can't change.
+  for path in "$PLIST_DIR" "$PLIST_DIR/$label.plist"; do
+    [ ! -L "$path" ] || die "$path is a symlink"
+    read -r owner mode <<<"$(stat -f '%Su %Lp' "$path")"
+    case " $TRUSTED_OWNERS " in *" $owner "*) ;; *) die "$path belongs to $owner, not one of: $TRUSTED_OWNERS" ;; esac
+    case "$mode" in *[2367]?|*[2367]) die "$path is writable by group or others ($mode)" ;; esac
+  done
+  plist="$PLIST_DIR/$label.plist"
+  [ -f "$plist" ] || die "$plist is not a file"
+fi
 
 domain="gui/$uid"
 loaded() { "$LAUNCHCTL" print "$domain/$label" >/dev/null 2>&1; }
@@ -49,9 +60,15 @@ loaded() { "$LAUNCHCTL" print "$domain/$label" >/dev/null 2>&1; }
 case "$action" in
   unload|reload)
     if loaded; then
-      "$LAUNCHCTL" bootout "$domain/$label" || die "could not boot out $domain/$label"
+      # launchd gives the service this many seconds to stop before it kills it.
+      patience="$("$LAUNCHCTL" print "$domain/$label" | awk '$1 == "exit" && $2 == "timeout" && $4 ~ /^[0-9]+$/ && length($4) < 5 && !n++ { print $4 }' || true)"
+      polls=$(( (${patience:-20} + BOOTOUT_MARGIN) * 2 ))
+      status=0
+      "$LAUNCHCTL" bootout "$domain/$label" || status=$?
+      # 36 is EINPROGRESS: the service is still stopping.
+      [ "$status" = 0 ] || [ "$status" = 36 ] || die "could not boot out $domain/$label"
       # bootout returns before the service is gone, and bootstrap is refused until it is.
-      for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+      for (( poll = 0; poll < polls; poll++ )); do
         loaded || break
         sleep "$BOOTOUT_POLL"
       done
