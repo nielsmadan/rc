@@ -1,7 +1,11 @@
 import importlib.machinery
 import importlib.util
+import json
+import os
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parent / "usage-account-refresh"
 loader = importlib.machinery.SourceFileLoader("usage_account_refresh", str(SCRIPT))
@@ -28,6 +32,31 @@ class AccountIdTests(unittest.TestCase):
         twice = ACCOUNTS + [{"id": "def", "label": "fleet", "provider": "codex"}]
         with self.assertRaisesRegex(LookupError, "2 usage accounts match"):
             refresh.account_id(twice, "codex", "fleet")
+
+
+class EnvironmentTests(unittest.TestCase):
+    def test_passes_on_only_the_named_key(self):
+        env = {"HOME": "/h", "PATH": "/bin", "GO_KEY": "a", "OTHER_KEY": "b"}
+        self.assertEqual(refresh.environment(env, "GO_KEY"), {"HOME": "/h", "PATH": "/bin", "GO_KEY": "a"})
+
+    def test_a_missing_key_is_an_error_that_names_it(self):
+        with self.assertRaisesRegex(LookupError, "GO_KEY is not set"):
+            refresh.environment({"HOME": "/h"}, "GO_KEY")
+
+    def passed_on(self, *arguments):
+        listing = SimpleNamespace(stdout=json.dumps({"accounts": ACCOUNTS}), returncode=0)
+        env = {"HOME": "/h", "PATH": "/bin", "GO_KEY": "a", "OTHER_KEY": "b"}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(
+            refresh.subprocess, "run", return_value=listing
+        ) as run:
+            self.assertEqual(refresh.main(["usage-account-refresh", "codex", "fleet", *arguments]), 0)
+        return [call.kwargs["env"] for call in run.call_args_list]
+
+    def test_every_call_of_rl_gets_only_the_named_key(self):
+        self.assertEqual(self.passed_on("GO_KEY"), [{"HOME": "/h", "PATH": "/bin", "GO_KEY": "a"}] * 2)
+
+    def test_without_a_key_name_rl_keeps_the_whole_environment(self):
+        self.assertEqual(self.passed_on(), [None, None])
 
 
 if __name__ == "__main__":
