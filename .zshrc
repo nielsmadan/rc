@@ -268,18 +268,45 @@ tailssh() {
   ssh -o "HostName=$tailscale_host" "$@"
 }
 
-moldgo() {
-  ssh -t studio slimemold attach "${(q)@}"
-}
-
-moldfork() {
-  ssh -o ClearAllForwardings=yes -t studio slimemold attach "${(q)@}" --fork
-}
-
-moldnabu() {
-  local -a topic
-  [[ -n $* ]] && topic=("--topic=${(q)*}")
-  ssh -o ClearAllForwardings=yes -t studio slimemold attach nabu --side "${topic[@]}"
+mold() {
+  local usage='Usage: mold attach [<name>] | mold go <name> [<topic>] | mold fork <name> [--new]'
+  if (( $# == 0 )); then
+    print -u2 $usage
+    return 2
+  fi
+  local verb=$1 ssh_status
+  shift
+  case $verb in
+    attach)
+      # -q: an error from a port forward on this connection would be printed over the tmux screen.
+      ssh -q -t studio slimemold attach "${(q)@}"
+      ssh_status=$?
+      (( ssh_status == 255 )) && print -u2 "mold: ssh failed; run 'ssh studio true' to see why"
+      return $ssh_status
+      ;;
+    go)
+      if (( $# == 0 )); then
+        print -u2 $usage
+        return 2
+      fi
+      local name=$1
+      shift
+      local -a topic
+      [[ -n $* ]] && topic=("--topic=${(q)*}")
+      ssh -o ClearAllForwardings=yes -t studio slimemold attach "${(q)name}" --side "${topic[@]}"
+      ;;
+    fork)
+      if (( $# == 0 )); then
+        print -u2 $usage
+        return 2
+      fi
+      ssh -o ClearAllForwardings=yes -t studio slimemold attach "${(q)@}" --fork
+      ;;
+    *)
+      print -u2 $usage
+      return 2
+      ;;
+  esac
 }
 
 # Agent tooling (~/ac): PATH, the sandboxed claude/codex/opencode/pi wrappers,

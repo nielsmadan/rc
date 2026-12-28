@@ -112,18 +112,18 @@ when `/etc/rc-profile` exists, so you can ignore them.
 `tailssh <host>` is a zsh function, not a script. It runs `ssh` to one of my own
 machines through its Tailscale IP, which is hard-coded in `.zshrc`.
 
-`moldgo [<agent>]` is a zsh function too. It attaches to an agent's session on the
-Studio (`ssh -t studio slimemold attach <agent>`); without a name it shows the menu.
+`mold` is a zsh function too. It opens agent sessions on the Studio over `ssh`. A name is an
+agent's name or a project's, which stands for its lead (`cadet` for `cadet-lead`).
 
-`moldfork <agent>` opens a copy of that agent's conversation on the Studio in a session of
-its own (`slimemold attach <agent> --fork`): the agent itself is not interrupted and the copy
-gets none of its messages. The same command returns to a copy that still runs; add `--new`
-for another. Closing Claude ends the copy.
-
-`moldnabu [<topic>]` opens a new, empty discussion session with nabu's role on the Studio
-(`slimemold attach nabu --side`), beside any others already open, whether nabu runs or not.
-Several words form one topic. `/exit` ends the session; closing the terminal does not, and
-`moldgo` lists the open ones with their topic.
+- `mold attach [<name>]` attaches to a running session (`slimemold attach <name>`); without a
+  name it shows the menu, which also lists open side sessions with their topic.
+- `mold go <name> [<topic>]` opens a new, empty session with that agent's role beside the agent
+  (`slimemold attach <name> --side`), whether the agent runs or not. Several words form one
+  topic. `/exit` ends the session; closing the terminal does not.
+- `mold fork <name>` opens a copy of that agent's conversation in a session of its own
+  (`slimemold attach <name> --fork`): the agent itself is not interrupted and the copy gets
+  none of its messages. The same command returns to a copy that still runs; add `--new` for
+  another. Closing Claude ends the copy.
 
 ### update-tools
 
