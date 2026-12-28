@@ -16,7 +16,7 @@ stagedoor, lightbooth, curtaincall, slimetrail or cadet, on the Mac Studio, run 
 at /opt/<repo>, or the install under /opt/tools/<tool>, happens as the deploy user (bin/studio-checkout,
 through sudo); then this re-renders, as you, what reads it:
   ac, loadout     /opt/ac/sync.sh --profile studio, then the fleet's sync
-  fleet           the fleet's sync
+  fleet           the fleet's sync; reloads its LaunchAgents whose plist changed
   rc              /opt/rc/install.sh
   hooklinesinker  registers Juggler's consumer, whose sink is the MacBook's
                   Juggler through ssh's RemoteForward 7483, and declares
@@ -50,8 +50,6 @@ JUGGLER_SINK=http://127.0.0.1:7483/hook
 AGENT_FILES=(
   "com.nielsmadan.colima-watchdog launchd/com.nielsmadan.colima-watchdog.plist bin/colima-watchdog"
   "com.nielsmadan.resource-log launchd/com.nielsmadan.resource-log.plist"
-  "com.nielsmadan.slimemold-tick launchd/com.nielsmadan.slimemold-tick.plist"
-  "com.nielsmadan.slimemold-resources launchd/com.nielsmadan.slimemold-resources.plist"
   "com.nielsmadan.lightbooth launchd/com.nielsmadan.lightbooth.plist bin/fleet-service"
   "com.nielsmadan.stagedoor-serve launchd/com.nielsmadan.stagedoor-serve.plist bin/fleet-service"
   "com.nielsmadan.stagedoor-relay launchd/com.nielsmadan.stagedoor-relay.plist bin/fleet-service"
@@ -110,6 +108,20 @@ reload_changed_agents() {
   return "$failed"
 }
 
+reload_changed_fleet_agents() {
+  local prev="$1" plist label failed=0
+  [ -n "$prev" ] || return 0
+  for plist in "$ROOT"/fleet/launch/launchd/*.plist; do
+    [ -f "$plist" ] || continue
+    git -c safe.directory="$ROOT/fleet" -C "$ROOT/fleet" diff --quiet "$prev" HEAD -- "launch/launchd/${plist##*/}" && continue
+    label="$(basename "$plist" .plist)"
+    reload_agent "$label" && continue
+    echo "studio-deploy: once the cause is fixed, run: sudo -n $LOAD_AGENT_HELPER reload $label (deploying fleet again does not reload it)" >&2
+    failed=1
+  done
+  return "$failed"
+}
+
 fleet_sync() {
   if [ ! -x "$ROOT/fleet/bin/fleet-sync" ]; then
     echo "studio-deploy: no $ROOT/fleet/bin/fleet-sync; run studio-deploy fleet" >&2
@@ -158,6 +170,7 @@ rebuild() {
       ;;
     fleet)
       fleet_sync || failed=1
+      reload_changed_fleet_agents "$2" || failed=1
       ;;
     rc)
       "$ROOT/rc/install.sh" || failed=1

@@ -16,6 +16,7 @@ exit "${STUDIO_TEST_STATUS:-0}"
 SUDO = """#!/bin/sh
 echo "sudo $*" >> "$STUDIO_TEST_LOG"
 [ "$3" = reload ] && exit "${STUDIO_TEST_RELOAD_STATUS:-0}"
+[ "$3" = load ] && exit "${STUDIO_TEST_LOAD_STATUS:-0}"
 [ "$2" = -u ] || exit 0
 shift 3
 exec "$@"
@@ -250,6 +251,34 @@ echo "{self.opt}/tools/claude/2.1.0/bin/claude"
             "launchctl managername",
             "sudo -n /usr/local/libexec/studio-load-agent reload com.nielsmadan.colima-watchdog",
         ])
+
+    def deploy_fleet_with_a_changed_clock(self):
+        fleet = self.opt / "fleet"
+        (fleet / "launch/launchd").mkdir(parents=True)
+        for name in ("clock", "other"):
+            (fleet / f"launch/launchd/com.nielsmadan.{name}.plist").write_text("v1\n")
+        subprocess.run(["git", "init", "--quiet", str(fleet)], check=True)
+        subprocess.run([*GIT, "-C", str(fleet), "add", "-A"], check=True)
+        subprocess.run([*GIT, "-C", str(fleet), "commit", "--quiet", "-m", "v1"], check=True)
+        (self.opt / "rc/bin/studio-checkout").write_text(
+            '#!/bin/sh\ncd "$RC_DEPLOY_ROOT/fleet" && echo v2 > launch/launchd/com.nielsmadan.clock.plist &&\n'
+            "git -c user.name=t -c user.email=t@example.com commit --quiet -am v2\n")
+        return self.run_script("fleet")
+
+    def test_fleet_reloads_only_the_agent_whose_plist_changed(self):
+        result, calls = self.deploy_fleet_with_a_changed_clock()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([call for call in calls if "load-agent" in call or "fleet-sync" in call], [
+            "fleet-sync ",
+            "sudo -n /usr/local/libexec/studio-load-agent reload com.nielsmadan.clock",
+        ])
+
+    def test_a_failed_reload_of_a_fleet_agent_names_the_command_that_repairs_it(self):
+        self.env["STUDIO_TEST_RELOAD_STATUS"] = self.env["STUDIO_TEST_LOAD_STATUS"] = "1"
+        result, _ = self.deploy_fleet_with_a_changed_clock()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("could not reload com.nielsmadan.clock", result.stderr)
+        self.assertIn("run: sudo -n /usr/local/libexec/studio-load-agent reload com.nielsmadan.clock ", result.stderr)
 
     def test_callboard_reloads_the_federation_worker_through_the_helper(self):
         result, calls = self.run_script("callboard", "0.4.1")
