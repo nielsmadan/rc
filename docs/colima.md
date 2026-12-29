@@ -1,7 +1,7 @@
 # Colima
 
 Docker runtime for this machine, configured by [`colima/colima.yaml`](../colima/colima.yaml):
-6 CPUs, 12 GB, aarch64, VZ.
+6 CPUs, 4 GB, aarch64, VZ. The Mac Studio uses [`colima/colima.studio.yaml`](../colima/colima.studio.yaml), which has the same size but other mounts.
 
 ## The recurring wedge is a host-side failure, not a guest one
 
@@ -10,8 +10,8 @@ vCPUs for long enough that Virtualization.framework's watchdog gives up and kill
 
 From inside the guest this looks alarming and misleading: soft lockups and large jumps in wall
 clock, but **no OOM kill, no kernel panic, and no storage, virtio, or guest memory-pressure
-fault**. Nothing in the guest is at fault, so nothing in the guest is worth tuning. The VM asks
-for 12 GB, which is what makes it the thing that dies when the host is squeezed.
+fault**. Nothing in the guest is at fault, so nothing in the guest is worth tuning. The VM is
+simply the thing that dies when the host is squeezed.
 
 The routine that avoids it entirely: `colima stop` before anything memory-hungry, `colima start` afterwards.
 
