@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -121,16 +122,47 @@ class StudioDeployTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(calls[1:], ["studio-checkout loadout 0.9.4", "sync.sh --profile studio", "fleet-sync "])
 
-    def test_hooklinesinker_registers_jugglers_consumer(self):
-        (self.opt / "bin").mkdir()
-        (self.opt / "bin/hooklinesinker").write_text(LOGGER)
-        (self.opt / "bin/hooklinesinker").chmod(0o755)
-        result, calls = self.run_script("hooklinesinker", "1.4.1")
+    def run_hooklinesinker(self, report, *args):
+        binary = self.opt / "bin/hooklinesinker"
+        binary.parent.mkdir(exist_ok=True)
+        binary.write_text(LOGGER.replace("exit ", f"[ \"$1\" = doctor ] && printf '%s' '{report}' && exit 1\nexit ", 1))
+        binary.chmod(0o755)
+        self.log.unlink(missing_ok=True)
+        result, calls = self.run_script(*(args or ("hooklinesinker", "1.4.1")))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(calls[1:], [
-            "studio-checkout hooklinesinker 1.4.1",
-            "hooklinesinker install --consumer juggler --sink http://127.0.0.1:7483/hook",
-        ])
+        self.assertIn("hooklinesinker doctor --json", calls)
+        return result, [call for call in calls if call.startswith("hooklinesinker install")]
+
+    def executable_report(self, detail):
+        return json.dumps({"checks": [{"name": "version", "detail": "1.8.0"},
+                                      {"name": "active_executable", "detail": detail}]})
+
+    def test_hooklinesinker_registers_juggler_and_keeps_a_declared_executable(self):
+        for detail in ("/opt/bin/hooklinesinker (declared with install --executable)",
+                       "/opt/bin/hooklinesinker (declared with install --executable, owner deploy (UID 401))",
+                       "/opt/bin/hooklinesinker (declared with install --executable, but its owner changed)",
+                       "failed to resolve the active executable"):
+            for args in (("hooklinesinker", "1.4.1"), ("--rollback", "hooklinesinker")):
+                with self.subTest(detail=detail, args=args):
+                    result, installs = self.run_hooklinesinker(self.executable_report(detail), *args)
+                    self.assertEqual(installs, [
+                        "hooklinesinker install --consumer juggler --sink http://127.0.0.1:7483/hook"])
+                    self.assertEqual(result.stderr, "")
+
+    def test_hooklinesinker_declares_its_stable_path_when_none_is_declared(self):
+        _, installs = self.run_hooklinesinker(self.executable_report(
+            "/home/u/.local/share/hooklinesinker/bin/hooklinesinker (private copy; no executable declared)"))
+        self.assertEqual(installs, [
+            "hooklinesinker install --consumer juggler --sink http://127.0.0.1:7483/hook"
+            f" --executable {self.opt}/bin/hooklinesinker"])
+
+    def test_hooklinesinker_registers_without_declaring_when_the_report_is_unreadable(self):
+        for report in ("", "no json", '{"checks": []}'):
+            with self.subTest(report=report):
+                result, installs = self.run_hooklinesinker(report)
+                self.assertEqual(installs, [
+                    "hooklinesinker install --consumer juggler --sink http://127.0.0.1:7483/hook"])
+                self.assertIn("registering without declaring one", result.stderr)
 
     def test_a_tool_deploy_pins_the_versions_running_sessions_use(self):
         ps = Path(self.temp.name) / "stubs/ps"

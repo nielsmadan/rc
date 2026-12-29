@@ -19,7 +19,8 @@ through sudo); then this re-renders, as you, what reads it:
   fleet           the fleet's sync
   rc              /opt/rc/install.sh
   hooklinesinker  registers Juggler's consumer, whose sink is the MacBook's
-                  Juggler through ssh's RemoteForward 7483
+                  Juggler through ssh's RemoteForward 7483, and declares
+                  /opt/bin/hooklinesinker as its executable if none is declared
 The fleet's sync is /opt/fleet/bin/fleet-sync.
 
 <ref> defaults to the tip of the repo's default branch (rc: master; ac, fleet: main),
@@ -116,6 +117,21 @@ fleet_sync() {
   "$ROOT/fleet/bin/fleet-sync"
 }
 
+# Only a machine without a declared executable declares one: declaring again on each deploy
+# would accept a changed owner of the program file.
+register_juggler() {
+  local hls="$ROOT/bin/hooklinesinker" report detail
+  set -- install --consumer juggler --sink "$JUGGLER_SINK"
+  # The doctor exits 1 when any of its checks fails; its report counts all the same.
+  report="$("$hls" doctor --json 2>/dev/null)"
+  detail="$(jq -er '.checks[] | select(.name == "active_executable") | .detail' <<<"$report" 2>/dev/null)" ||
+    echo "studio-deploy: hooklinesinker doctor names no active executable; registering without declaring one" >&2
+  case "$detail" in
+    *" (private copy; no executable declared)") set -- "$@" --executable "$hls" ;;
+  esac
+  "$hls" "$@"
+}
+
 rebuild() {
   local failed=0
   case "$1" in
@@ -131,7 +147,7 @@ rebuild() {
       reload_changed_agents "$2" || failed=1
       ;;
     hooklinesinker)
-      "$ROOT/bin/hooklinesinker" install --consumer juggler --sink "$JUGGLER_SINK" || failed=1
+      register_juggler || failed=1
       ;;
     callboard)
       # The worker keeps running the release it started with until it restarts.
