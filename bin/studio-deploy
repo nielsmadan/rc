@@ -20,7 +20,8 @@ through sudo); then this re-renders, as you, what reads it:
   rc              /opt/rc/install.sh
   hooklinesinker  registers Juggler's consumer, whose sink is the MacBook's
                   Juggler through ssh's RemoteForward 7483, and declares
-                  /opt/bin/hooklinesinker as its executable if none is declared
+                  /opt/bin/hooklinesinker as its executable if none is declared;
+                  then refreshes the Pi and OpenCode adapters
 The fleet's sync is /opt/fleet/bin/fleet-sync.
 
 <ref> defaults to the tip of the repo's default branch (rc: master; ac, fleet: main),
@@ -132,6 +133,22 @@ register_juggler() {
   "$hls" "$@"
 }
 
+# Agent sessions export PI_CODING_AGENT_DIR, so even the default folders are named here.
+refresh_adapters() {
+  local agent folder failed=0
+  while read -r agent folder; do
+    env "$folder" "$ROOT/bin/hooklinesinker" hooks install --agent "$agent" </dev/null || {
+      echo "studio-deploy: could not refresh the $agent adapter in ${folder#*=}" >&2
+      failed=1
+    }
+  done <<EOF
+pi PI_CODING_AGENT_DIR=$HOME/.pi/agent
+opencode OPENCODE_CONFIG_DIR=$HOME/.config/opencode
+pi PI_CODING_AGENT_DIR=$HOME/fleet/harness/pi/agent
+EOF
+  return "$failed"
+}
+
 rebuild() {
   local failed=0
   case "$1" in
@@ -148,6 +165,7 @@ rebuild() {
       ;;
     hooklinesinker)
       register_juggler || failed=1
+      refresh_adapters || failed=1
       ;;
     callboard)
       # The worker keeps running the release it started with until it restarts.
