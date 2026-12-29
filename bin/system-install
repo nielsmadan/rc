@@ -403,5 +403,5 @@ if [ "${#FAILURES[@]}" -gt 0 ]; then
   exit 1
 fi
 printf '\nsystem-install: done (profile %s)\n' "$PROFILE"
-printf 'Then, as %s: %s/install.sh, %s/ac/sync.sh --profile studio, %s/ac/bin/fleet-sync\n' \
-  "$SHARED_USER" "$DEPLOYED_RC" "$DEPLOY_ROOT" "$DEPLOY_ROOT"
+printf 'Then, as %s: %s/install.sh, %s/ac/sync.sh --profile studio, %s/bin/studio-deploy fleet (needs the fleet deploy key, see AGENTS.md)\n' \
+  "$SHARED_USER" "$DEPLOYED_RC" "$DEPLOY_ROOT" "$DEPLOYED_RC"
