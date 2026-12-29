@@ -1,12 +1,12 @@
 #!/bin/bash
-# Loads one of rc's or the fleet repo's LaunchAgents into the sudo caller's GUI login,
-# which only root can do from outside it (ssh). system-install installs a root-owned copy
+# Loads a LaunchAgent from rc, the fleet repo or slimemold (none generated yet) into the sudo
+# caller's GUI login, which only root can do from outside it (ssh). system-install installs a root-owned copy
 # for the sudoers rule. launchd.plist(5): "for agents, the UserName key is ignored", so none runs as root.
 set -euo pipefail
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 
 # Trusted constants; the tests rewrite these in a copy.
-PLIST_DIRS="/opt/rc/launchd /opt/fleet/launch/launchd"
+PLIST_DIRS="/opt/rc/launchd /opt/fleet/launch/launchd /opt/slimemold/launchd"
 TRUSTED_OWNERS="root deploy"
 LAUNCHCTL=/bin/launchctl
 REQUIRED_EUID=0
@@ -24,7 +24,7 @@ die() { echo "studio-load-agent: $*" >&2; exit 1; }
 [ $# -eq 2 ] || usage
 action="$1" label="$2"
 case "$action" in load|reload|unload) ;; *) usage ;; esac
-# Any agent these repos ship: the checks below require its plist in a protected directory.
+# Any agent in PLIST_DIRS: the checks below require its plist in a protected directory.
 [[ "$label" =~ ^com\.nielsmadan\.[a-z0-9][a-z0-9-]*$ ]] || usage
 
 [ "$(id -u)" = "$REQUIRED_EUID" ] || die "run it through sudo"
