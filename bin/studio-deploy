@@ -124,7 +124,7 @@ register_juggler() {
   set -- install --consumer juggler --sink "$JUGGLER_SINK"
   # The doctor exits 1 when any of its checks fails; its report counts all the same.
   report="$("$hls" doctor --json 2>/dev/null)"
-  detail="$(jq -er '.checks[] | select(.name == "active_executable") | .detail' <<<"$report" 2>/dev/null)" ||
+  detail="$(jq -er '.checks[] | select(.name == "active_executable") | if .ok == true then .detail else "refused" end' <<<"$report" 2>/dev/null)" ||
     echo "studio-deploy: hooklinesinker doctor names no active executable; registering without declaring one" >&2
   case "$detail" in
     *" (private copy; no executable declared)") set -- "$@" --executable "$hls" ;;

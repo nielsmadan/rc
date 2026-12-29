@@ -133,18 +133,21 @@ class StudioDeployTests(unittest.TestCase):
         self.assertIn("hooklinesinker doctor --json", calls)
         return result, [call for call in calls if call.startswith("hooklinesinker install")]
 
-    def executable_report(self, detail):
-        return json.dumps({"checks": [{"name": "version", "detail": "1.8.0"},
-                                      {"name": "active_executable", "detail": detail}]})
+    def executable_report(self, detail, ok=True):
+        return json.dumps({"checks": [{"name": "version", "ok": True, "detail": "1.8.0"},
+                                      {"name": "active_executable", "ok": ok, "detail": detail}]})
 
     def test_hooklinesinker_registers_juggler_and_keeps_a_declared_executable(self):
-        for detail in ("/opt/bin/hooklinesinker (declared with install --executable)",
-                       "/opt/bin/hooklinesinker (declared with install --executable, owner deploy (UID 401))",
-                       "/opt/bin/hooklinesinker (declared with install --executable, but its owner changed)",
-                       "failed to resolve the active executable"):
+        for detail, ok in (
+            ("/opt/bin/hooklinesinker (declared with install --executable)", True),
+            ("/opt/bin/hooklinesinker (declared with install --executable, owner deploy (UID 401))", True),
+            ("/opt/bin/hooklinesinker (declared with install --executable, but its owner changed)", False),
+            ("failed to resolve the active executable", False),
+            ("cannot use /opt/x (private copy; no executable declared)", False),
+        ):
             for args in (("hooklinesinker", "1.4.1"), ("--rollback", "hooklinesinker")):
                 with self.subTest(detail=detail, args=args):
-                    result, installs = self.run_hooklinesinker(self.executable_report(detail), *args)
+                    result, installs = self.run_hooklinesinker(self.executable_report(detail, ok), *args)
                     self.assertEqual(installs, [
                         "hooklinesinker install --consumer juggler --sink http://127.0.0.1:7483/hook"])
                     self.assertEqual(result.stderr, "")
