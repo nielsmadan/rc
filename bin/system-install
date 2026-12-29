@@ -55,7 +55,7 @@ that as /opt/rc/bin/system-install.
 
 It creates the hidden deploy user, gives it /opt/rc, /opt/ac, /opt/fleet, /opt/tools and /opt/bin, and lets the
 shared user run bin/studio-checkout as deploy, and a root-owned copy of
-bin/studio-load-agent as root, which loads rc's LaunchAgents from ssh. On the first run
+bin/studio-load-agent as root, which loads rc's and the fleet repo's LaunchAgents from ssh. On the first run
 it checks out the default branches of rc and ac; later deploys are the shared user's
 studio-deploy, which also re-renders their config.
 It links this admin's ~/.zshrc to /opt/rc/zsh/admin.zshrc unless a ~/.zshrc
