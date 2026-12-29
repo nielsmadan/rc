@@ -10,6 +10,8 @@
         <string>lightbooth</string>
         <string>/opt/bin/lightbooth</string>
     </array>
+    <key>ProcessType</key>
+    <string>Interactive</string>
     <key>EnvironmentVariables</key>
     <dict>
         <key>PATH</key>
