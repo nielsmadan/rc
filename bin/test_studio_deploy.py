@@ -167,6 +167,40 @@ class StudioDeployTests(unittest.TestCase):
                     "hooklinesinker install --consumer juggler --sink http://127.0.0.1:7483/hook"])
                 self.assertIn("registering without declaring one", result.stderr)
 
+    def run_adapters(self, *args, refused=""):
+        binary = self.opt / "bin/hooklinesinker"
+        binary.parent.mkdir(exist_ok=True)
+        binary.write_text(
+            '#!/bin/sh\n[ "$1" = hooks ] || exit 0\ncat >/dev/null\n'
+            'folder="$PI_CODING_AGENT_DIR"; [ "$4" = opencode ] && folder="$OPENCODE_CONFIG_DIR"\n'
+            'echo "$* in $folder" >> "$STUDIO_TEST_LOG"\n'
+            f'[ "$folder" != "{refused}" ]\n')
+        binary.chmod(0o755)
+        self.log.unlink(missing_ok=True)
+        result, calls = self.run_script(*args)
+        return result, [call for call in calls if call.startswith("hooks ")]
+
+    def adapters(self):
+        home = self.env["HOME"]
+        return [f"hooks install --agent pi in {home}/.pi/agent",
+                f"hooks install --agent opencode in {home}/.config/opencode",
+                f"hooks install --agent pi in {home}/fleet/harness/pi/agent"]
+
+    def test_hooklinesinker_refreshes_the_three_adapters_from_inside_an_agent_session(self):
+        self.env["PI_CODING_AGENT_DIR"] = self.env["OPENCODE_CONFIG_DIR"] = "/somewhere/else"
+        for args in (("hooklinesinker", "1.4.1"), ("--rollback", "hooklinesinker")):
+            with self.subTest(args=args):
+                result, calls = self.run_adapters(*args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(calls, self.adapters())
+
+    def test_a_refused_adapter_fails_the_deploy_after_the_others_are_refreshed(self):
+        folder = f"{self.env['HOME']}/.pi/agent"
+        result, calls = self.run_adapters("hooklinesinker", "1.4.1", refused=folder)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(calls, self.adapters())
+        self.assertIn(f"could not refresh the pi adapter in {folder}", result.stderr)
+
     def test_a_tool_deploy_pins_the_versions_running_sessions_use(self):
         ps = Path(self.temp.name) / "stubs/ps"
         ps.write_text(f"""#!/bin/sh
