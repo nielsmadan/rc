@@ -20,7 +20,9 @@ mise: add vault
 iterm2: clone repo to new tab
 ```
 
-Common scopes in use: `zsh`, `mise`, `iterm2`, `hammerspoon`, `git`, `sops`, `vim`, `nvim`, `kitty`. Pick the scope matching the files changed; use a new one when none fits. Keep changes to a single scope per commit where practical.
+A pull request's title has this format too: merging squashes, and the title becomes the commit. With a single commit GitHub takes that commit's subject instead, so give both the same line.
+
+Common scopes in use: `studio`, `zsh`, `mise`, `iterm2`, `hammerspoon`, `git`, `sops`, `vim`, `nvim`, `kitty`. Pick the scope matching the files changed; use a new one when none fits. Keep changes to a single scope per commit where practical.
 
 ## `install.sh --check` and the git hooks
 
