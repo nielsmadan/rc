@@ -4,7 +4,7 @@
 set -euo pipefail
 work="${FLEET_STATE_DIR:-$HOME/fleet/state}"
 export GIT_DIR="${FLEET_STATE_GIT:-$HOME/fleet/state.git}" GIT_WORK_TREE="$work"
-export GIT_CONFIG_GLOBAL="${FLEET_STATE_GITCONFIG:-/opt/ac/fleet/gitconfig}"
+export GIT_CONFIG_GLOBAL="${FLEET_STATE_GITCONFIG:-/opt/fleet/launch/gitconfig}"
 cd "$work"
 
 message_for() {

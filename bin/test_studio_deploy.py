@@ -53,7 +53,7 @@ class StudioDeployTests(unittest.TestCase):
             (self.opt / "rc/bin/studio-checkout", LOGGER),
             (self.opt / "rc/install.sh", LOGGER),
             (self.opt / "ac/sync.sh", LOGGER),
-            (self.opt / "ac/bin/fleet-sync", LOGGER),
+            (self.opt / "fleet/bin/fleet-sync", LOGGER),
             (stubs / "sudo", SUDO),
             (stubs / "launchctl", LAUNCHCTL),
         ]:
@@ -95,42 +95,23 @@ class StudioDeployTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("studio-checkout in /", self.log.read_text().splitlines())
 
-    def deployed_fleet(self, source=None, status=0):
-        sync = self.opt / "fleet/bin/fleet-sync"
-        sync.parent.mkdir(parents=True)
-        sync.write_text(LOGGER.replace("$(basename \"$0\")", "fleet's fleet-sync").replace("STATUS:-0", f"STATUS:-{status}"))
-        sync.chmod(0o755)
-        if source:
-            config = Path(self.env["HOME"]) / "fleet/harness/config/loadout/config.toml"
-            config.parent.mkdir(parents=True)
-            config.write_text(f'source = "{source}"\nprofile = "studio-agents"\n')
-
-    def test_ac_renders_the_fleet_from_its_own_checkout_once_there_is_one(self):
-        self.deployed_fleet()
-        result, calls = self.run_script("ac")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(calls[2:], ["sync.sh --profile studio", "fleet's fleet-sync "])
-
-    def test_a_fleet_deploy_brings_the_homes_up_to_date_from_ac_until_it_took_over(self):
-        self.deployed_fleet(source=self.opt / "ac")
+    def test_a_fleet_deploy_renders_only_the_fleet(self):
         result, calls = self.run_script("fleet")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(calls[1:], ["studio-checkout fleet", "fleet-sync ", "fleet's fleet-sync "])
+        self.assertEqual(calls[1:], ["studio-checkout fleet", "fleet-sync "])
 
-    def test_a_fleet_deploy_after_the_takeover_renders_only_from_its_checkout(self):
-        self.deployed_fleet(source=self.opt / "fleet")
-        result, calls = self.run_script("fleet")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(calls[1:], ["studio-checkout fleet", "fleet's fleet-sync "])
-
-    def test_a_fleet_commit_without_a_sync_fails_and_renders_nothing(self):
-        result, calls = self.run_script("fleet")
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("has no bin/fleet-sync", result.stderr)
-        self.assertEqual(calls[1:], ["studio-checkout fleet"])
+    def test_a_deploy_without_the_fleets_sync_fails_and_names_it(self):
+        (self.opt / "fleet/bin/fleet-sync").unlink()
+        for repo, rendered in (("fleet", []), ("ac", ["sync.sh --profile studio"])):
+            with self.subTest(repo=repo):
+                self.log.unlink(missing_ok=True)
+                result, calls = self.run_script(repo)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("no " + str(self.opt / "fleet/bin/fleet-sync"), result.stderr)
+                self.assertEqual(calls[1:], [f"studio-checkout {repo}", *rendered])
 
     def test_a_fleet_sync_that_fails_fails_the_deploy(self):
-        self.deployed_fleet(source=self.opt / "fleet", status=1)
+        (self.opt / "fleet/bin/fleet-sync").write_text(LOGGER.replace("STATUS:-0", "STATUS:-1"))
         result, _ = self.run_script("fleet")
         self.assertEqual(result.returncode, 1)
         self.assertIn("fleet is deployed, but re-rendering failed", result.stderr)
