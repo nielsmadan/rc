@@ -83,13 +83,14 @@ class FleetStateSyncTests(unittest.TestCase):
         self.write("tasks/project.toml", "[workflow]\n")
         self.write("tasks/fleet-1-first.md", "---\nstate: inbox\n---\n")
         self.write("tasks/fleet-2-second.md.tmp", "half written\n")
+        self.write("tasks/.cadet-123-01MB05GK2EFGBRM2W8HYM2CYWE.tmp", "half written\n")
         result = self.run_sync()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.pushed(), ["Update the backlog", "Start"])
         self.assertEqual(self.files_of("Update the backlog"),
                          ["backlog.md", "tasks/fleet-1-first.md", "tasks/project.toml"])
         self.assertEqual(git("status", "--porcelain", "--untracked-files=all", env=self.repo, cwd=self.work),
-                         "?? tasks/fleet-2-second.md.tmp")
+                         "?? tasks/.cadet-123-01MB05GK2EFGBRM2W8HYM2CYWE.tmp\n?? tasks/fleet-2-second.md.tmp")
 
     def test_does_nothing_when_nothing_changed(self):
         result = self.run_sync()
