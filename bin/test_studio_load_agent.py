@@ -31,6 +31,8 @@ class StudioLoadAgentTests(unittest.TestCase):
         self.plists.mkdir(mode=0o755)
         self.fleet_plists = root / "fleet-launchd"
         self.fleet_plists.mkdir(mode=0o755)
+        self.slimemold_plists = root / "slimemold-launchd"
+        self.slimemold_plists.mkdir(mode=0o755)
         self.plist = self.plists / f"{LABEL}.plist"
         self.plist.write_text("<plist/>\n")
         self.plist.chmod(0o644)
@@ -46,7 +48,8 @@ class StudioLoadAgentTests(unittest.TestCase):
     def write_helper(self, trusted, launchctl):
         text = SCRIPT.read_text()
         for old, new in [
-            ('PLIST_DIRS="/opt/rc/launchd /opt/fleet/launch/launchd"', f'PLIST_DIRS="{self.plists} {self.fleet_plists}"'),
+            ('PLIST_DIRS="/opt/rc/launchd /opt/fleet/launch/launchd /opt/slimemold/launchd"',
+             f'PLIST_DIRS="{self.plists} {self.fleet_plists} {self.slimemold_plists}"'),
             ('TRUSTED_OWNERS="root deploy"', f'TRUSTED_OWNERS="{trusted}"'),
             ("LAUNCHCTL=/bin/launchctl", f"LAUNCHCTL={launchctl}"),
             ("REQUIRED_EUID=0", f"REQUIRED_EUID={os.getuid()}"),
@@ -148,6 +151,18 @@ class StudioLoadAgentTests(unittest.TestCase):
         result, calls = self.run_helper("load", LABEL)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(calls[-1], f"launchctl bootstrap gui/{self.uid} {plist}")
+
+    def test_loads_an_agent_that_slimemold_generated(self):
+        plist = self.slimemold_plists / self.plist.name
+        self.plist.rename(plist)
+        result, calls = self.run_helper("reload", LABEL)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls[-1], f"launchctl bootstrap gui/{self.uid} {plist}")
+
+    def test_refuses_an_agent_that_is_both_shipped_and_generated(self):
+        self.plist.rename(self.fleet_plists / self.plist.name)
+        (self.slimemold_plists / self.plist.name).write_text("<plist/>\n")
+        self.assert_refused(["reload", LABEL], 1, "is in both")
 
     def test_works_when_the_fleet_repo_ships_no_agents(self):
         self.fleet_plists.rmdir()
