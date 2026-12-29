@@ -111,10 +111,15 @@ alias ...='cd ../..'
 alias ....='cd ../../..'
 alias .....='cd ../../../..'
 
-# eza (ls replacement)
-alias ls='eza -g'
-alias ll='eza -gl'
-alias la='eza -gla'
+# eza (ls replacement). When stdin is no terminal, eza without a path reads file
+# names from it, and hangs if it never closes, as in an agent's shell.
+unalias ls 2>/dev/null
+function ls {
+  if [[ -t 0 ]]; then eza -g "$@"; else command ls "$@"; fi
+}
+compdef ls=eza
+alias ll='ls -l'
+alias la='ls -la'
 alias l='ls -lah'
 
 # zoxide (smarter cd); the `j` alias for `z` is defined further down.
