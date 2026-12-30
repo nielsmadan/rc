@@ -22,6 +22,10 @@ iterm2: clone repo to new tab
 
 Common scopes in use: `zsh`, `mise`, `iterm2`, `hammerspoon`, `git`, `sops`, `vim`, `nvim`, `kitty`. Pick the scope matching the files changed; use a new one when none fits. Keep changes to a single scope per commit where practical.
 
+## Tests
+
+`.github/workflows/ci.yml` runs every tracked `test_*.py` (with `python3`) and `test_*.lua` (with `luajit`) on macOS for each pull request and on `master`, one process per file; a new test file needs no entry. After changing an action there, regenerate the lock with `gh actions-lock`.
+
 ## `install.sh --check` and the git hooks
 
 `install.sh` takes two flags:
