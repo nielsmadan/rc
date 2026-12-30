@@ -124,6 +124,14 @@ def git(*args, cwd):
                                "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}).stdout.strip()
 
 
+# Stands in for slimemold's installer: prints how it was started and exits as the test asks.
+FAKE_INSTALLER = """import json, pathlib, sys
+here = pathlib.Path(__file__).parent
+print(json.dumps({"argv": sys.argv, "isolated": sys.flags.isolated, "locked": (here.parents[1] / "slimemold/.lock").exists()}))
+sys.exit(int((here / "exit-code").read_text()))
+"""
+
+
 class StudioToolTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -156,6 +164,7 @@ class StudioToolTests(unittest.TestCase):
             "STUDIO_TOOL_DROID_BASE": f"file://{self.sources}/factory",
             "STUDIO_TOOL_DEVIN_BASE": f"file://{self.sources}/devin",
             "STUDIO_TOOL_SLIMEMOLD_REPO": str(self.sources / "slimemold.git"),
+            "STUDIO_TOOL_SLIMEMOLD_INSTALLER": str(root / "slimemold-installer"),
             "STUDIO_TOOL_LIGHTBOOTH_REPO": str(self.sources / "lightbooth.git"),
             "STUDIO_TOOL_BELLHOP_REPO": str(self.sources / "bellhop.git"),
             "STUDIO_TOOL_BUILD_REQUIREMENTS": str(self.sources / "build-requirements.txt"),
@@ -266,9 +275,6 @@ class StudioToolTests(unittest.TestCase):
         git("clone", "--quiet", "--bare", str(work), str(self.sources / f"{tool}.git"), cwd=self.sources)
         return shas
 
-    def publish_slimemold_repo(self, marks, side=None):
-        return self.publish_wheel_repo("slimemold", marks, side)
-
     def publish_wheel_repo(self, tool, marks, side=None):
         shas = self.publish_main(tool, {"pyproject.toml": WHEEL_PYPROJECT.format(tool=tool)}, marks, side)
         buffer = io.BytesIO()
@@ -283,8 +289,8 @@ class StudioToolTests(unittest.TestCase):
                    f"{self.sources / 'fakebuild-1.0-py3-none-any.whl'} --hash=sha256:{sha256(buffer.getvalue())}\n")
         return shas
 
-    def slimemold_says(self):
-        return subprocess.run([str(self.opt / "bin/slimemold")], capture_output=True, text=True).stdout.strip()
+    def bellhop_says(self):
+        return subprocess.run([str(self.opt / "bin/bellhop")], capture_output=True, text=True).stdout.strip()
 
     def publish_lightbooth_repo(self, marks, side=None):
         return self.publish_main("lightbooth", {"fake-build.sh": FAKE_LIGHTBOOTH_BUILD}, marks, side)
@@ -316,6 +322,26 @@ class StudioToolTests(unittest.TestCase):
                                        "resolved": "https://registry.npmjs.org/chalk/-/chalk-6.0.0.tgz"},
             },
         }))
+
+    def publish_slimemold_installer(self, exit_code=0):
+        """Publishes an installer and pins it, then a newer one on main that exits 99; returns the pinned one's folder."""
+        folder = "src/slimemold/install"
+        self.publish_main("slimemold", {f"{folder}/__main__.py": FAKE_INSTALLER, f"{folder}/exit-code": str(exit_code)},
+                          ["first"])
+        tree = git("rev-parse", f"HEAD:{folder}", cwd=self.sources / "slimemold-work")
+        self.push_slimemold_installer("main", exit_code=99)
+        return self.pin_slimemold_installer(tree)
+
+    def push_slimemold_installer(self, branch, exit_code):
+        work = self.sources / "slimemold-work"
+        (work / "src/slimemold/install/exit-code").write_text(str(exit_code))
+        git("commit", "--quiet", "-am", f"exit {exit_code}", cwd=work)
+        git("push", "--quiet", str(self.sources / "slimemold.git"), f"HEAD:refs/heads/{branch}", cwd=work)
+        return git("rev-parse", "HEAD:src/slimemold/install", cwd=work)
+
+    def pin_slimemold_installer(self, tree):
+        Path(self.env["STUDIO_TOOL_SLIMEMOLD_INSTALLER"]).write_text(f"{tree}\n")
+        return self.opt / "tools/.slimemold-installer" / tree
 
     def run_tool(self, *args):
         return subprocess.run(["/bin/bash", str(SCRIPT), *args], env=self.env,
@@ -474,8 +500,8 @@ class StudioToolTests(unittest.TestCase):
         run = subprocess.run([str(self.opt / "bin/prat")], capture_output=True, text=True)
         self.assertEqual(run.stdout, "prat 1.1.0\n")
 
-    def test_installs_bellhop_callboard_and_slimemold_from_their_wheels(self):
-        for tool, version in (("bellhop", "0.1.1"), ("callboard", "0.1.0"), ("slimemold", "0.1.0")):
+    def test_installs_bellhop_and_callboard_from_their_wheels(self):
+        for tool, version in (("bellhop", "0.1.1"), ("callboard", "0.1.0")):
             self.publish_wheel(f"nielsmadan/{tool}", tool, version, tool)
             result = self.run_tool("install", tool, version)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -682,27 +708,19 @@ class StudioToolTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("has no bin/devin", result.stderr)
 
-    def test_installs_slimemold_from_the_tip_of_main(self):
-        shas = self.publish_slimemold_repo(["first", "second"])
-        result = self.run_tool("install", "slimemold")
+    def test_installs_bellhop_from_the_tip_of_main(self):
+        shas = self.publish_wheel_repo("bellhop", ["first", "second"])
+        result = self.run_tool("install", "bellhop")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.current("slimemold"), f"main-{shas[1][:12]}")
-        self.assertEqual(self.slimemold_says(), "slimemold second")
+        self.assertEqual(self.current("bellhop"), f"main-{shas[1][:12]}")
+        self.assertEqual(self.bellhop_says(), "bellhop second")
 
-    def test_installs_slimemold_from_a_given_commit_on_main(self):
-        shas = self.publish_slimemold_repo(["first", "second"])
-        result = self.run_tool("install", "slimemold", shas[0][:7])
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.current("slimemold"), f"main-{shas[0][:12]}")
-        self.assertEqual(self.slimemold_says(), "slimemold first")
-
-    def test_installs_another_wheel_tool_from_a_commit_on_main(self):
+    def test_installs_bellhop_from_a_given_commit_on_main(self):
         shas = self.publish_wheel_repo("bellhop", ["first", "second"])
         result = self.run_tool("install", "bellhop", shas[0][:7])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.current("bellhop"), f"main-{shas[0][:12]}")
-        says = subprocess.run([str(self.opt / "bin/bellhop")], capture_output=True, text=True).stdout.strip()
-        self.assertEqual(says, "bellhop first")
+        self.assertEqual(self.bellhop_says(), "bellhop first")
 
     def test_installs_cadet_from_a_commit_on_main_with_the_newest_toolchain(self):
         shas = self.publish_main("cadet", {"Cargo.lock": ""}, ["first", "second"])
@@ -742,49 +760,114 @@ class StudioToolTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("'abc1234' is not an exact version like 1.2.3", result.stderr)
 
-    def test_refuses_a_slimemold_commit_that_is_not_on_main(self):
-        shas = self.publish_slimemold_repo(["first"], side="elsewhere")
-        cache = self.opt / "tools/slimemold/.src.git"
+    def test_refuses_a_bellhop_commit_that_is_not_on_main(self):
+        shas = self.publish_wheel_repo("bellhop", ["first"], side="elsewhere")
+        cache = self.opt / "tools/bellhop/.src.git"
         git("init", "--quiet", "--bare", str(cache), cwd=self.opt)
-        git("fetch", "--quiet", str(self.sources / "slimemold.git"), "side", cwd=cache)
-        result = self.run_tool("install", "slimemold", shas[1])
+        git("fetch", "--quiet", str(self.sources / "bellhop.git"), "side", cwd=cache)
+        result = self.run_tool("install", "bellhop", shas[1])
         self.assertEqual(result.returncode, 1)
-        self.assertIn("is not on slimemold's main", result.stderr)
-        self.assertIsNone(self.current("slimemold"))
+        self.assertIn("is not on bellhop's main", result.stderr)
+        self.assertIsNone(self.current("bellhop"))
 
-    def test_refuses_a_slimemold_commit_main_never_had(self):
-        shas = self.publish_slimemold_repo(["first"], side="elsewhere")
-        result = self.run_tool("install", "slimemold", shas[1])
+    def test_refuses_a_bellhop_commit_main_never_had(self):
+        shas = self.publish_wheel_repo("bellhop", ["first"], side="elsewhere")
+        result = self.run_tool("install", "bellhop", shas[1])
         self.assertEqual(result.returncode, 1)
-        self.assertIn(f"no commit '{shas[1]}' in slimemold", result.stderr)
+        self.assertIn(f"no commit '{shas[1]}' in bellhop", result.stderr)
 
-    def test_refuses_an_option_as_a_slimemold_ref(self):
-        self.publish_slimemold_repo(["first"])
-        result = self.run_tool("install", "slimemold", "--upload-pack=x")
+    def test_refuses_an_option_as_a_bellhop_ref(self):
+        self.publish_wheel_repo("bellhop", ["first"])
+        result = self.run_tool("install", "bellhop", "--upload-pack=x")
         self.assertEqual(result.returncode, 1)
         self.assertIn("invalid ref '--upload-pack=x'", result.stderr)
 
-    def test_rolls_back_from_a_slimemold_commit_to_its_release(self):
-        self.publish_wheel("nielsmadan/slimemold", "slimemold", "0.1.0", "slimemold")
-        shas = self.publish_slimemold_repo(["first"])
-        self.run_tool("install", "slimemold", "0.1.0")
-        self.run_tool("install", "slimemold")
-        self.assertEqual(self.run_tool("status", "slimemold").stdout,
-                         f"slimemold: main-{shas[0][:12]} (rollback to 0.1.0)\n")
-        result = self.run_tool("rollback", "slimemold")
+    def test_rolls_back_from_a_bellhop_commit_to_its_release(self):
+        self.publish_wheel("nielsmadan/bellhop", "bellhop", "0.1.0", "bellhop")
+        shas = self.publish_wheel_repo("bellhop", ["first"])
+        self.run_tool("install", "bellhop", "0.1.0")
+        self.run_tool("install", "bellhop")
+        self.assertEqual(self.run_tool("status", "bellhop").stdout,
+                         f"bellhop: main-{shas[0][:12]} (rollback to 0.1.0)\n")
+        result = self.run_tool("rollback", "bellhop")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.slimemold_says(), "slimemold 0.1.0")
+        self.assertEqual(self.bellhop_says(), "bellhop 0.1.0")
 
-    def test_activates_an_installed_slimemold_commit_offline(self):
-        shas = self.publish_slimemold_repo(["first", "second"])
-        self.run_tool("install", "slimemold", shas[0][:7])
-        self.run_tool("install", "slimemold", shas[1][:7])
-        (self.sources / "slimemold.git").rename(self.sources / "gone.git")
-        result = self.run_tool("activate", "slimemold", f"main-{shas[0][:12]}")
+    def test_activates_an_installed_bellhop_commit_offline(self):
+        shas = self.publish_wheel_repo("bellhop", ["first", "second"])
+        self.run_tool("install", "bellhop", shas[0][:7])
+        self.run_tool("install", "bellhop", shas[1][:7])
+        (self.sources / "bellhop.git").rename(self.sources / "gone.git")
+        result = self.run_tool("activate", "bellhop", f"main-{shas[0][:12]}")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.slimemold_says(), "slimemold first")
-        self.assertEqual(self.run_tool("status", "slimemold").stdout,
-                         f"slimemold: main-{shas[0][:12]} (rollback to main-{shas[1][:12]})\n")
+        self.assertEqual(self.bellhop_says(), "bellhop first")
+        self.assertEqual(self.run_tool("status", "bellhop").stdout,
+                         f"bellhop: main-{shas[0][:12]} (rollback to main-{shas[1][:12]})\n")
+
+    def test_hands_slimemold_to_its_pinned_installer(self):
+        folder = self.publish_slimemold_installer()
+        fixed = [str(folder), "--versions-dir", f"{self.opt}/tools/slimemold", "--bin-dir", f"{self.opt}/bin",
+                 "--python", sys.executable, "--complete-marker", ".studio-tool-complete", "--repo", "nielsmadan/slimemold",
+                 "--github-url", self.env["STUDIO_TOOL_GITHUB"], "--github-api-url", self.env["STUDIO_TOOL_GITHUB_API"],
+                 "--git-url", self.env["STUDIO_TOOL_SLIMEMOLD_REPO"]]
+        for args, handed in [
+            (("install", "slimemold"), ["install", "--"]),
+            (("install", "slimemold", "abc1234", "--keep=0.1.0", "--keep=main-0123456789ab"),
+             ["install", "--", "abc1234", "--keep=0.1.0", "--keep=main-0123456789ab"]),
+            (("rollback", "slimemold", "--keep=.", "--keep=current", "--keep=-x", "--keep=0.1.0"),
+             ["rollback", "--", "--keep=0.1.0"]),
+            (("install", "slimemold", "--bin-dir=/x"), ["install", "--", "--bin-dir=/x"]),
+            (("restore", "slimemold", "0.2.0"), ["restore", "--", "0.2.0"]),
+            (("activate", "slimemold", "0.2.0"), ["activate", "--", "0.2.0"]),
+            (("rollback", "slimemold", "--keep=0.1.0"), ["rollback", "--", "--keep=0.1.0"]),
+        ]:
+            with self.subTest(args):
+                result = self.run_tool(*args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout), {"argv": fixed + handed, "isolated": 1, "locked": False})
+
+    def test_passes_on_the_exit_code_of_slimemolds_installer(self):
+        self.publish_slimemold_installer(exit_code=130)
+        self.assertEqual(self.run_tool("install", "slimemold").returncode, 130)
+
+    def test_uses_an_unpacked_slimemold_installer_offline(self):
+        folder = self.publish_slimemold_installer()
+        self.assertEqual(self.run_tool("prepare").returncode, 0)
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["__main__.py", "exit-code"])
+        self.assertEqual(folder.stat().st_mode & 0o777, 0o755)
+        (self.sources / "slimemold.git").rename(self.sources / "gone.git")
+        self.assertEqual(self.run_tool("rollback", "slimemold").returncode, 0)
+
+    def test_refuses_a_slimemold_installer_that_is_not_on_main(self):
+        self.publish_slimemold_installer()
+        folder = self.pin_slimemold_installer(self.push_slimemold_installer("side", exit_code=3))
+        result = self.run_tool("install", "slimemold")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"slimemold's main has no installer with the reviewed tree {folder.name}", result.stderr)
+        self.assertFalse(folder.exists())
+        self.assertFalse((self.opt / "tools/slimemold/.lock").exists())
+
+    def test_refuses_a_slimemold_installer_pin_that_is_no_tree_id(self):
+        (self.opt / "tools/.slimemold-installer").mkdir()
+        for pin in ("", "main", "0123456789ab"):
+            with self.subTest(pin):
+                self.pin_slimemold_installer(pin)
+                result = self.run_tool("prepare")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("names no git tree", result.stderr)
+
+    def test_a_failed_unpack_leaves_no_slimemold_installer(self):
+        folder = self.publish_slimemold_installer()
+        cache = self.opt / "tools/slimemold/.src.git"
+        git("clone", "--quiet", "--bare", "--no-hardlinks", str(self.sources / "slimemold-work"), str(cache), cwd=self.opt)
+        blob = git("rev-parse", f"{folder.name}:exit-code", cwd=cache)
+        (cache / "objects" / blob[:2] / blob[2:]).unlink()
+        result = self.run_tool("prepare")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(blob, result.stderr)
+        self.assertEqual(sorted(p.name for p in (self.opt / "tools").iterdir() if p.name.startswith(".work")), [])
+        self.assertFalse(folder.exists())
+        self.assertFalse((self.opt / "tools/slimemold/.lock").exists())
 
     def test_installs_lightbooth_from_a_commit_on_main_built_with_ci_set(self):
         shas = self.publish_lightbooth_repo(["first", "second"])
@@ -842,35 +925,35 @@ class StudioToolTests(unittest.TestCase):
         self.assertEqual((self.opt / "bin/claude").read_bytes(), b"2.1.0")
 
     def test_refuses_to_activate_a_version_that_is_not_installed(self):
-        shas = self.publish_slimemold_repo(["first"])
-        self.run_tool("install", "slimemold")
-        result = self.run_tool("activate", "slimemold", "main-0123456789ab")
+        shas = self.publish_wheel_repo("bellhop", ["first"])
+        self.run_tool("install", "bellhop")
+        result = self.run_tool("activate", "bellhop", "main-0123456789ab")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("slimemold main-0123456789ab is not installed", result.stderr)
-        self.assertEqual(self.current("slimemold"), f"main-{shas[0][:12]}")
+        self.assertIn("bellhop main-0123456789ab is not installed", result.stderr)
+        self.assertEqual(self.current("bellhop"), f"main-{shas[0][:12]}")
 
     def test_refuses_to_activate_a_name_outside_the_version_forms(self):
-        shas = self.publish_slimemold_repo(["first"])
-        self.run_tool("install", "slimemold")
+        shas = self.publish_wheel_repo("bellhop", ["first"])
+        self.run_tool("install", "bellhop")
         for name in ("../current", "current", "main-XYZ", f"main-{shas[0][:7]}"):
             with self.subTest(name):
-                result = self.run_tool("activate", "slimemold", name)
+                result = self.run_tool("activate", "bellhop", name)
                 self.assertEqual(result.returncode, 1)
                 self.assertIn("is not an installed version name", result.stderr)
         result = self.run_tool("activate", "claude", "main-0123456789ab")
         self.assertIn("is not an installed version name", result.stderr)
 
-    def test_restores_a_pruned_slimemold_commit_without_switching(self):
-        shas = self.publish_slimemold_repo(["first", "second"])
-        self.run_tool("install", "slimemold", shas[0][:7])
-        self.run_tool("install", "slimemold", shas[1][:7])
-        shutil.rmtree(self.opt / f"tools/slimemold/main-{shas[0][:12]}")
-        result = self.run_tool("restore", "slimemold", shas[0][:7])
+    def test_restores_a_pruned_bellhop_commit_without_switching(self):
+        shas = self.publish_wheel_repo("bellhop", ["first", "second"])
+        self.run_tool("install", "bellhop", shas[0][:7])
+        self.run_tool("install", "bellhop", shas[1][:7])
+        shutil.rmtree(self.opt / f"tools/bellhop/main-{shas[0][:12]}")
+        result = self.run_tool("restore", "bellhop", shas[0][:7])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"main-{shas[0][:12]} restored (current stays main-{shas[1][:12]})", result.stdout)
-        self.assertEqual(self.current("slimemold"), f"main-{shas[1][:12]}")
-        self.assertTrue((self.opt / f"tools/slimemold/main-{shas[0][:12]}/bin/slimemold").exists())
-        self.assertEqual(self.slimemold_says(), "slimemold second")
+        self.assertEqual(self.current("bellhop"), f"main-{shas[1][:12]}")
+        self.assertTrue((self.opt / f"tools/bellhop/main-{shas[0][:12]}/bin/bellhop").exists())
+        self.assertEqual(self.bellhop_says(), "bellhop second")
 
     def test_never_prunes_a_pinned_version(self):
         for version in ("2.1.0", "2.2.0", "2.3.0"):

@@ -116,6 +116,8 @@ deploy() {
   commit="$(git -C "$dir" rev-parse --verify --quiet "$ref^{commit}")" || die "no commit '$ref' in $repo"
   on_branch "$dir" "$commit" "$branch" || die "$ref ($commit) is not on origin/$branch; only commits on $repo's $branch are deployed"
   switch_to "$dir" "$commit"
+  [ "$repo" != rc ] || [ ! -f "$dir/studio/slimemold-installer" ] || "$dir/bin/studio-tool" prepare ||
+    echo "studio-checkout: slimemold's installer is not unpacked; the next slimemold deploy tries again" >&2
 }
 
 rollback() {
@@ -181,7 +183,7 @@ case "${1:-}" in
     ;;
   --restore)
     [ $# -eq 3 ] && ! is_repo "$2" || { usage >&2; exit 2; }
-    exec "$TOOL" restore "$2" "$3"
+    exec "$TOOL" restore "$2" "$3" "${pins[@]+"${pins[@]}"}"
     ;;
   --status)
     shift

@@ -1,4 +1,4 @@
-# What bin/studio-tool needs to build slimemold from a commit: hatchling and its
+# What bin/studio-tool needs to build a wheel from a commit: hatchling and its
 # dependencies for Python 3.14, as wheels pinned by sha256. To refresh, take each
 # package's current version and its py3-none-any wheel's sha256 from
 # https://pypi.org/pypi/<name>/json, and check hatchling's requires_dist.

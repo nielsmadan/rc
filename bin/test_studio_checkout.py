@@ -49,13 +49,20 @@ class StudioCheckoutTests(unittest.TestCase):
             "STUDIO_DEPLOY_ORIGIN_BASE": f"file://{origins}",
         }
 
-    def make_rc_origin(self):
+    def make_rc_origin(self, prepare_exit=0, pinned=True):
         git("init", "--quiet", "--bare", "--initial-branch=master", str(self.origins / "rc.git"))
         work = Path(self.temp.name) / "rc-work"
         git("clone", "--quiet", str(self.origins / "rc.git"), str(work))
         git("config", "user.email", "t@example.com", cwd=work)
         git("config", "user.name", "t", cwd=work)
-        git("commit", "--quiet", "--allow-empty", "-m", "master", cwd=work)
+        (work / "bin").mkdir()
+        (work / "bin/studio-tool").write_text('#!/bin/sh\necho "studio-tool $*"\nexit PREPARE\n'.replace("PREPARE", str(prepare_exit)))
+        (work / "bin/studio-tool").chmod(0o755)
+        if pinned:
+            (work / "studio").mkdir()
+            (work / "studio/slimemold-installer").write_text("0" * 40 + "\n")
+        git("add", "-A", cwd=work)
+        git("commit", "--quiet", "-m", "master", cwd=work)
         master = git("rev-parse", "HEAD", cwd=work)
         git("push", "--quiet", "origin", "master", cwd=work)
         git("checkout", "--quiet", "-b", "main", cwd=work)
@@ -123,6 +130,7 @@ class StudioCheckoutTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.head(), self.main[1])
         self.assertEqual((self.opt / "ac" / "file").read_text(), "1\n")
+        self.assertEqual(result.stderr, "")
 
     def test_rollback_returns_to_the_replaced_commit(self):
         self.run_script("ac", self.main[0])
@@ -150,9 +158,24 @@ class StudioCheckoutTests(unittest.TestCase):
         result = self.run_script("rc")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(git("rev-parse", "HEAD", cwd=self.opt / "rc"), master)
+        self.assertIn("studio-tool prepare\n", result.stdout)
+        self.assertEqual(result.stderr, "")
         refused = self.run_script("rc", main)
         self.assertEqual(refused.returncode, 1)
         self.assertIn(f"no commit '{main}'", refused.stderr)
+
+    def test_an_rc_deploy_succeeds_when_the_slimemold_installer_cannot_be_unpacked(self):
+        master, _ = self.make_rc_origin(prepare_exit=1)
+        result = self.run_script("rc")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(git("rev-parse", "HEAD", cwd=self.opt / "rc"), master)
+        self.assertIn("the next slimemold deploy tries again", result.stderr)
+
+    def test_an_rc_deploy_from_before_the_installer_pin_prepares_nothing(self):
+        self.make_rc_origin(prepare_exit=1, pinned=False)
+        result = self.run_script("rc")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertNotIn("studio-tool", result.stdout)
 
     def test_runs_no_command_from_the_callers_path(self):
         stubs = Path(self.temp.name) / "stubs"
@@ -242,6 +265,17 @@ exec sh -c "$command"
                       self.run_script("--restore", "slimemold", "abc1234").stderr)
         self.assertIn("'latest' is not an exact version",
                       self.run_script("claude", "latest", "--keep=2.1.0").stderr)
+
+    def test_hands_pins_on_with_every_change_of_a_tool(self):
+        self.script = Path(self.temp.name) / "studio-checkout"
+        shutil.copy(SCRIPT, self.script)
+        self.script.with_name("studio-tool").write_text('#!/bin/sh\necho "$@"\n')
+        self.script.with_name("studio-tool").chmod(0o755)
+        for args, handed in ((("slimemold", "0.2.0"), "install slimemold 0.2.0"),
+                             (("--restore", "slimemold", "0.2.0"), "restore slimemold 0.2.0"),
+                             (("--rollback", "slimemold"), "rollback slimemold")):
+            with self.subTest(args):
+                self.assertEqual(self.run_script(*args, "--keep=0.1.0").stdout, f"{handed} --keep=0.1.0\n")
 
     def test_refuses_a_malformed_pin_or_restoring_a_repo(self):
         for args in (("claude", "2.1.0", "--keep=../x"), ("--restore", "ac", "abc1234")):
