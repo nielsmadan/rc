@@ -8,6 +8,8 @@
 	<string>com.nielsmadan.callboard-federation</string>
 	<key>ProgramArguments</key>
 	<array>
+		<string>/opt/rc/bin/fleet-service</string>
+		<string>callboard-federation</string>
 		<string>/usr/bin/env</string>
 		<string>-i</string>
 		<string>HOME=/Users/nielsmadan</string>
