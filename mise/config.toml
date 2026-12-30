@@ -41,7 +41,7 @@ railway = "latest"
 "npm:cf" = "1.2.0" # mise latest resolves 0.15.0; use latest after it includes the 1.0 release
 
 [settings]
-idiomatic_version_file_enable_tools = ["node"]
+idiomatic_version_file_enable_tools = ["node", "rust"]
 upgrade.prune_after = "30d"
 
 [env]
