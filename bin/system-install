@@ -28,7 +28,8 @@ PF_HELPER=/usr/local/libexec/studio-pf
 PF_RULES=/etc/pf.anchors/com.nielsmadan.studio-isolation
 PF_LABEL=com.nielsmadan.studio-pf
 PF_PLIST="/Library/LaunchDaemons/$PF_LABEL.plist"
-FLEET_HELPER=/usr/local/bin/studio-fleet
+FLEET_PROGRAM="${STUDIO_FLEET_PROGRAM:-/usr/local/libexec/slimemold/slimemold-fleet}"
+FLEET_COMMANDS=(/usr/local/bin/slimemold-fleet /usr/local/bin/studio-fleet)
 FLEET_LABEL=com.nielsmadan.studio-fleet-boot
 FLEET_PLIST="/Library/LaunchDaemons/$FLEET_LABEL.plist"
 RESOURCE_CLEANUP_GRANT=/etc/slimemold/resource-cleanup.toml
@@ -69,9 +70,10 @@ and `mise reshim --system` without sudo. Last it installs root-owned copies of
 bin/system-upgrade and the LaunchDaemon that runs it weekly as this admin, gives
 this admin its state directory, and loads the daemon. Then it installs the pf rules
 that block the Studio's new connections to the home network, with bin/studio-pf and
-the LaunchDaemon that loads them at boot and every five minutes. It also installs
-bin/studio-fleet as /usr/local/bin/studio-fleet, this admin's command to stop and
-start the agent fleet, and the LaunchDaemon that removes a pause set until boot.
+the LaunchDaemon that loads them at boot and every five minutes. Once
+bin/studio-watchdog has installed slimemold-fleet, it also links that program as
+/usr/local/bin/studio-fleet, this admin's command to stop and start the agent
+fleet, and installs the LaunchDaemon that removes a pause set until boot.
 Last it installs studio/slimemold-resource-cleanup.toml as
 /etc/slimemold/resource-cleanup.toml, which names the one agent that may end
 orphaned processes.
@@ -271,8 +273,16 @@ install_pf_daemon() {
 }
 
 install_fleet_daemon() {
+  if [ ! -x "$FLEET_PROGRAM" ]; then
+    printf 'skip studio-fleet (%s is missing)\n' "$FLEET_PROGRAM"
+    return
+  fi
+  run sudo "$FLEET_PROGRAM" check || return 0
+  local command
+  for command in "${FLEET_COMMANDS[@]}"; do
+    sudo_link "$FLEET_PROGRAM" "$command"
+  done
   INSTALLED=0
-  sudo_install "$DEPLOYED_RC/bin/studio-fleet" "$FLEET_HELPER" 755
   sudo_install "$DEPLOYED_RC/studio/$FLEET_LABEL.plist" "$FLEET_PLIST" 644
   load_daemon "$FLEET_LABEL" "$FLEET_PLIST" "$INSTALLED"
 }
@@ -403,5 +413,7 @@ if [ "${#FAILURES[@]}" -gt 0 ]; then
   exit 1
 fi
 printf '\nsystem-install: done (profile %s)\n' "$PROFILE"
+[ -x "$FLEET_PROGRAM" ] ||
+  printf 'studio-fleet was left as it is: run %s/bin/studio-watchdog install, then this again\n' "$DEPLOYED_RC"
 printf 'Then, as %s: %s/install.sh, %s/ac/sync.sh --profile studio, %s/bin/studio-deploy fleet (needs the fleet deploy key, see AGENTS.md)\n' \
   "$SHARED_USER" "$DEPLOYED_RC" "$DEPLOY_ROOT" "$DEPLOYED_RC"
