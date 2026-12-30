@@ -123,18 +123,6 @@ class StudioLoadAgentTests(unittest.TestCase):
         self.assertIn("still loaded after the bootout", result.stderr)
         self.assertEqual(calls[-1], f"launchctl print gui/{self.uid}/{LABEL}")
 
-    def test_loads_the_slimemold_clock(self):
-        label = "com.nielsmadan.slimemold-tick"
-        plist = self.plists / f"{label}.plist"
-        plist.write_text("<plist/>\n")
-        plist.chmod(0o644)
-        result, calls = self.run_helper("load", label)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(calls, [
-            f"launchctl print gui/{self.uid}/{label}",
-            f"launchctl bootstrap gui/{self.uid} {plist}",
-        ])
-
     def test_loads_the_fleet_services(self):
         for label in ("com.nielsmadan.lightbooth", "com.nielsmadan.stagedoor-serve", "com.nielsmadan.stagedoor-relay"):
             with self.subTest(label):

@@ -347,6 +347,7 @@ link show-device-hub  bin/show-device-hub ~/.local/bin/show-device-hub
 # a profile machine goes through system-install's root helper (bin/studio-load-agent).
 LAUNCHD_SESSION="$(launchctl managername 2>/dev/null || true)"
 LOAD_AGENT_HELPER=/usr/local/libexec/studio-load-agent
+FLEET_AGENTS_DIR=/opt/fleet/launch/launchd
 load_agent() {
   local label="$1" plist="$2"
   if launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1; then
@@ -363,6 +364,23 @@ load_agent() {
       echo "warn: could not load $label; it starts at next login"
     fi
   fi
+}
+
+# Links and loads the agents that the fleet repo ships.
+link_fleet_agents() {
+  local plist dest
+  for plist in "$FLEET_AGENTS_DIR"/*.plist; do
+    [ -f "$plist" ] || continue
+    dest="$HOME/Library/LaunchAgents/${plist##*/}"
+    if [ "$(readlink "$dest" 2>/dev/null)" = "$plist" ]; then
+      say "skip $dest (already linked)"
+    elif pending "link $dest -> $plist"; then
+      mkdir -p "${dest%/*}"
+      ln -sfn "$plist" "$dest"
+      echo "link $dest -> $plist"
+    fi
+    load_agent "$(basename "$plist" .plist)" "$dest"
+  done
 }
 
 # Loads an agent whose plist is limited to Background sessions into user/<uid>, which its
@@ -436,18 +454,8 @@ else
   fi
   load_agent com.nielsmadan.colima-watchdog "$COLIMA_WATCHDOG_PLIST"
 fi
-# Slime Mold's scheduler clock, every five minutes on the Studio.
 if [ "$MACHINE_PROFILE" = studio ]; then
-  SLIMEMOLD_TICK_PLIST="$HOME/Library/LaunchAgents/com.nielsmadan.slimemold-tick.plist"
-  link slimemold-tick-agent launchd/com.nielsmadan.slimemold-tick.plist "$SLIMEMOLD_TICK_PLIST"
-  if ! is_skipped slimemold-tick-agent; then
-    load_agent com.nielsmadan.slimemold-tick "$SLIMEMOLD_TICK_PLIST"
-  fi
-  SLIMEMOLD_RESOURCES_PLIST="$HOME/Library/LaunchAgents/com.nielsmadan.slimemold-resources.plist"
-  link slimemold-resources-agent launchd/com.nielsmadan.slimemold-resources.plist "$SLIMEMOLD_RESOURCES_PLIST"
-  if ! is_skipped slimemold-resources-agent; then
-    load_agent com.nielsmadan.slimemold-resources "$SLIMEMOLD_RESOURCES_PLIST"
-  fi
+  link_fleet_agents
   # The fleet's web view and Telegram gateway, each kept running by launchd.
   # And the state committer, every 30 minutes, callboard's federation worker and cadet's server.
   for service in lightbooth stagedoor-serve stagedoor-relay fleet-state-sync callboard-federation cadet-server; do
