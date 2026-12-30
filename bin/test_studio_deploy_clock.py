@@ -66,12 +66,14 @@ class StudioDeployClockTests(unittest.TestCase):
             (self.opt / "rc/bin/studio-checkout", CHECKOUT),
             (self.opt / "fleet/bin/fleet-sync", "#!/bin/sh\n"),
             (self.opt / "bin/slimemold", SLIMEMOLD),
+            (self.opt / "tools/slimemold/1.0.0/bin/slimemold", "#!/bin/sh\necho slimemold 1.0.0\n"),
             (root / "stubs/sudo", SUDO),
             (root / "stubs/launchctl", LAUNCHCTL),
         ]:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(body)
             path.chmod(0o755)
+        (self.opt / "tools/slimemold/current").symlink_to("1.0.0")
         self.own = self.opt / f"fleet/launch/launchd/{LABEL}.plist"
         self.written = self.opt / f"slimemold/launchd/{LABEL}.plist"
         self.settings = self.opt / "fleet/launch/clock-service.toml"
@@ -101,6 +103,12 @@ class StudioDeployClockTests(unittest.TestCase):
         self.assertEqual(result.returncode, status, result.stderr)
         calls = [line for line in self.log.read_text().splitlines() if line.startswith("helper")]
         return result, calls
+
+    def test_a_version_that_does_not_start_leaves_the_clock_alone(self):
+        (self.opt / "tools/slimemold/1.0.0/bin/slimemold").write_text("#!/bin/sh\nexit 1\n")
+        result, calls = self.deploy(status=1)
+        self.assertIn("slimemold 1.0.0 does not start (exit 1)", result.stderr)
+        self.assertEqual((calls, self.written.exists()), ([], False))
 
     def test_a_first_install_writes_links_and_loads_the_entry(self):
         _, calls = self.deploy()

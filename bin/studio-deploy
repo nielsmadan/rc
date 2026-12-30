@@ -18,8 +18,10 @@ through sudo); then this re-renders, as you, what reads it:
   ac, loadout     /opt/ac/sync.sh --profile studio, then the fleet's sync
   fleet           the clock's LaunchAgent, as below; then the fleet's sync; reloads
                   the fleet's other LaunchAgents whose plist changed
-  slimemold       has it write its clock's LaunchAgent, links it, and reloads it
-                  when that differs from what launchd has loaded
+  slimemold       starts it once, as you, and goes back to the version it
+                  replaced if it does not start or is not the one deployed;
+                  then has it write its clock's LaunchAgent, links it, and
+                  reloads it when that differs from what launchd has loaded
   rc              /opt/rc/install.sh
   hooklinesinker  registers Juggler's consumer, whose sink is the MacBook's
                   Juggler through ssh's RemoteForward 7483, and declares
@@ -227,6 +229,54 @@ EOF
   return "$failed"
 }
 
+checkout() {
+  # The deploy account cannot read every folder the caller may stand in, and pip fails there.
+  (cd / && sudo -n -u deploy "$ROOT/rc/bin/studio-checkout" "$@" $(pinned_versions "$@"))
+}
+
+live_slimemold() { readlink "$ROOT/tools/slimemold/current" 2>/dev/null; }
+
+# Prints what is wrong with this installed version of slimemold, or nothing.
+slimemold_fault() {
+  local version="$1" out reported code
+  out="$(mktemp -d)" || { echo "slimemold $version cannot be checked without a temporary folder"; return; }
+  # Into files: a child it leaves behind would hold a pipe open past the limit.
+  (cd / && /usr/bin/timeout -k 5 "${RC_START_LIMIT:-30}" "$ROOT/tools/slimemold/$version/bin/slimemold" --version \
+    >"$out/stdout" 2>"$out/stderr" </dev/null)
+  code=$?
+  reported="$(cat "$out/stdout")"
+  if [ "$code" != 0 ]; then
+    echo "slimemold $version does not start (exit $code): $(tail -1 "$out/stderr")"
+  else
+    case "$version" in
+      main-*) [[ "$reported" == "slimemold "*"+${version#main-}" ]] ;;
+      *) [ "$reported" = "slimemold $version" ] ;;
+    esac || echo "slimemold $version reports '$reported'"
+  fi
+  rm -rf "$out"
+}
+
+# The installer never starts what it installs, so the first start is here, as the shared user.
+# A rollback that was asked for is not undone, nor is a deploy that came in between.
+check_slimemold() {
+  local action="$1" was="$2" live fault
+  live="$(live_slimemold)"
+  fault="$(slimemold_fault "$live")"
+  [ -n "$fault" ] || return 0
+  echo "studio-deploy: $fault" >&2
+  if [ "$action" = --rollback ] || [ -z "$was" ] || [ "$was" = "$live" ]; then
+    echo "studio-deploy: it stays live" >&2
+  elif [ "$(live_slimemold)" != "$live" ] || [ "$(readlink "$ROOT/tools/slimemold/previous")" != "$was" ]; then
+    echo "studio-deploy: not going back to $was: slimemold's links are not as this deploy left them; $(live_slimemold) is live" >&2
+  elif ! checkout --rollback slimemold || [ "$(live_slimemold)" != "$was" ]; then
+    echo "studio-deploy: going back to $was failed" >&2
+  else
+    fault="$(slimemold_fault "$was")"
+    [ -z "$fault" ] || echo "studio-deploy: $fault" >&2
+  fi
+  return 1
+}
+
 rebuild() {
   local failed=0
   case "$1" in
@@ -266,7 +316,7 @@ rebuild() {
 }
 
 main() {
-  local repo before
+  local repo before was code
   case "${1:-}" in
     -h|--help) usage; return 0 ;;
     --status) ;;
@@ -280,8 +330,14 @@ main() {
     return 2
   fi
   [ -n "${repo:-}" ] && before="$(head_of "$repo")"
-  # The deploy account cannot read every folder the caller may stand in, and pip fails there.
-  (cd / && sudo -n -u deploy "$ROOT/rc/bin/studio-checkout" "$@" $(pinned_versions "$@")) || return
+  was="$(live_slimemold)"
+  checkout "$@"
+  code=$?
+  # The installer can fail after it has switched.
+  if [ "${repo:-}" = slimemold ] && { [ "$code" = 0 ] || [ "$(live_slimemold)" != "$was" ]; }; then
+    check_slimemold "$1" "$was" || return
+  fi
+  [ "$code" = 0 ] || return "$code"
   [ -n "${repo:-}" ] || return 0
   rebuild "$repo" "${before:-}"
 }
