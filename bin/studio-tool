@@ -539,8 +539,9 @@ install_antigravity() {
 complete_marker() { echo "$TOOLS/$1/$2/.studio-tool-complete"; }
 
 lock() {
-  LOCK="$TOOLS/$1/.lock"
-  mkdir "$LOCK" 2>/dev/null || die "another deploy of $1 is running (or one died: remove $LOCK)"
+  local dir="$TOOLS/$1/.lock"
+  mkdir "$dir" 2>/dev/null || die "another deploy of $1 is running (or one died: remove $dir)"
+  LOCK="$dir"
 }
 
 # An install that stops halfway leaves no version directory behind.

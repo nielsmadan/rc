@@ -883,6 +883,17 @@ class StudioToolTests(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in (self.opt / "tools/claude").iterdir()),
                          ["2.1.0", "2.2.0", "2.3.0", "2.4.0", "current", "deploy.log", "previous"])
 
+    def test_leaves_the_lock_of_another_deploy_alone(self):
+        self.publish_claude("2.1.0")
+        self.publish_claude("2.2.0")
+        self.run_tool("install", "claude", "2.1.0")
+        lock = self.opt / "tools/claude/.lock"
+        lock.mkdir()
+        result = self.run_tool("install", "claude", "2.2.0")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("another deploy of claude is running", result.stderr)
+        self.assertTrue(lock.exists())
+
     def test_status_lists_every_tool(self):
         self.assertEqual(self.run_tool("status").stdout.splitlines(), [
             f"{tool}: not deployed"
