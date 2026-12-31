@@ -28,6 +28,9 @@ PF_HELPER=/usr/local/libexec/studio-pf
 PF_RULES=/etc/pf.anchors/com.nielsmadan.studio-isolation
 PF_LABEL=com.nielsmadan.studio-pf
 PF_PLIST="/Library/LaunchDaemons/$PF_LABEL.plist"
+FSEVENTSD_HELPER=/usr/local/libexec/studio-fseventsd
+FSEVENTSD_LABEL=com.nielsmadan.studio-fseventsd
+FSEVENTSD_PLIST="/Library/LaunchDaemons/$FSEVENTSD_LABEL.plist"
 FLEET_PROGRAM="${STUDIO_FLEET_PROGRAM:-/usr/local/libexec/slimemold/slimemold-fleet}"
 FLEET_COMMANDS=(/usr/local/bin/slimemold-fleet /usr/local/bin/studio-fleet)
 FLEET_LABEL=com.nielsmadan.studio-fleet-boot
@@ -70,10 +73,12 @@ and `mise reshim --system` without sudo. Last it installs root-owned copies of
 bin/system-upgrade and the LaunchDaemon that runs it weekly as this admin, gives
 this admin its state directory, and loads the daemon. Then it installs the pf rules
 that block the Studio's new connections to the home network, with bin/studio-pf and
-the LaunchDaemon that loads them at boot and every five minutes. Once
-bin/studio-watchdog has installed slimemold-fleet, it also links that program as
-/usr/local/bin/studio-fleet, this admin's command to stop and start the agent
-fleet, and installs the LaunchDaemon that removes a pause set until boot.
+the LaunchDaemon that loads them at boot and every five minutes. It installs
+bin/studio-fseventsd and the LaunchDaemon that restarts macOS's file-change service
+when it holds more than 20 GB. Once bin/studio-watchdog has installed
+slimemold-fleet, it also links that program as /usr/local/bin/studio-fleet, this
+admin's command to stop and start the agent fleet, and installs the LaunchDaemon
+that removes a pause set until boot.
 Last it installs studio/slimemold-resource-cleanup.toml as
 /etc/slimemold/resource-cleanup.toml, which names the one agent that may end
 orphaned processes.
@@ -272,6 +277,13 @@ install_pf_daemon() {
   load_daemon "$PF_LABEL" "$PF_PLIST" "$INSTALLED"
 }
 
+install_fseventsd_daemon() {
+  INSTALLED=0
+  sudo_install "$DEPLOYED_RC/bin/studio-fseventsd" "$FSEVENTSD_HELPER" 755
+  sudo_install "$DEPLOYED_RC/studio/$FSEVENTSD_LABEL.plist" "$FSEVENTSD_PLIST" 644
+  load_daemon "$FSEVENTSD_LABEL" "$FSEVENTSD_PLIST" "$INSTALLED"
+}
+
 install_fleet_daemon() {
   if [ ! -x "$FLEET_PROGRAM" ]; then
     printf 'skip studio-fleet (%s is missing)\n' "$FLEET_PROGRAM"
@@ -404,6 +416,7 @@ require "the upgrade daemon"
 install_upgrade_daemon
 require "the pf rules"
 install_pf_daemon
+install_fseventsd_daemon
 install_fleet_daemon
 install_resource_cleanup_grant
 
