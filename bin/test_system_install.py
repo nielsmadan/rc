@@ -210,6 +210,19 @@ class SystemInstallTests(unittest.TestCase):
             result.stdout,
         )
 
+    def test_check_installs_and_loads_the_fseventsd_helper_and_its_daemon(self):
+        result, _ = self.run_script("--check", "--profile", "studio")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            f"+ sudo install -o root -g wheel -m 755 {self.opt}/rc/bin/studio-fseventsd "
+            "/usr/local/libexec/studio-fseventsd",
+            result.stdout,
+        )
+        self.assertIn(
+            "+ sudo launchctl bootstrap system /Library/LaunchDaemons/com.nielsmadan.studio-fseventsd.plist",
+            result.stdout,
+        )
+
     def test_check_installs_and_loads_the_pf_rules_and_their_daemon(self):
         result, _ = self.run_script("--check", "--profile", "studio")
         self.assertEqual(result.returncode, 0, result.stderr)

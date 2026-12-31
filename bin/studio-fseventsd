@@ -1,0 +1,89 @@
+#!/bin/bash
+set -uo pipefail
+export PATH="${STUDIO_FSEVENTSD_PATH:-/usr/bin:/bin:/usr/sbin:/sbin}"
+
+LIMIT="${STUDIO_FSEVENTSD_LIMIT:-20000000000}"
+COOLDOWN="${STUDIO_FSEVENTSD_COOLDOWN:-21600}"
+STATE_DIR="${STUDIO_FSEVENTSD_STATE:-/var/db/studio-fseventsd}"
+WAIT="${STUDIO_FSEVENTSD_WAIT:-60}"
+SHARED_USER="${STUDIO_SHARED_USER:-nielsmadan}"
+BELLHOP="${STUDIO_BELLHOP:-/opt/bin/bellhop}"
+RECEIVER="${STUDIO_FSEVENTSD_RECEIVER:-heimdall}"
+BINARY=/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/FSEvents.framework/Versions/A/Support/fseventsd
+
+log() { printf '%s %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$*"; }
+
+service_pid() {
+  local pid
+  pid="$(pgrep -x -u 0 -P 1 fseventsd)" || return 1
+  [[ "$pid" =~ ^[0-9]+$ ]] && [ "$(ps -p "$pid" -o comm=)" = "$BINARY" ] && echo "$pid"
+}
+
+# Resident memory leaves out what macOS has compressed, which was most of it; top's MEM does not.
+memory_of() {
+  top -l 1 -pid "$1" -stats pid,mem | awk -v pid="$1" '
+    $1 == pid && $2 ~ /^[0-9.]+[BKMGT][+-]?$/ {
+      unit = $2; gsub(/[0-9.+-]/, "", unit)
+      printf "%.0f\n", $2 * 1024 ^ (index("BKMGT", unit) - 1); found = 1
+    }
+    END { exit !found }'
+}
+
+limited() {
+  local secs="$1"; shift
+  perl -e 'alarm shift; exec @ARGV' "$secs" "$@"
+}
+
+# As the shared user: root runs nothing that user or deploy can change. Bellhop answers a repeated
+# key with the first result, even a failure, so every attempt has its own.
+SENDS=0
+send_unsent() {
+  [ -s "$STATE_DIR/unsent" ] || return 0
+  SENDS=$((SENDS + 1))
+  if limited 60 sudo -n -H -u "$SHARED_USER" "$BELLHOP" send --wake --from studio-fseventsd \
+    --key "studio-fseventsd-$(date +%s)-$$-$SENDS" "$RECEIVER" <"$STATE_DIR/unsent" >/dev/null 2>&1; then
+    rm -f "$STATE_DIR/unsent"
+  else
+    log "the fleet could not be told; the next run tries again"
+  fi
+}
+
+tell_fleet() {
+  printf '%s. Log: /var/log/studio-fseventsd.log\n' "$1" > "$STATE_DIR/unsent"
+  send_unsent
+}
+
+send_unsent
+pid="$(service_pid)" || { log "no single fseventsd of root found; nothing done"; exit 1; }
+before="$(memory_of "$pid")" || { log "the memory of fseventsd (PID $pid) could not be read; nothing done"; exit 1; }
+[ "$before" -gt "$LIMIT" ] || exit 0
+
+now="$(date +%s)"
+last="$(cat "$STATE_DIR/last-restart" 2>/dev/null)"
+[[ "$last" =~ ^[0-9]+$ ]] || last=0
+if [ $((now - last)) -lt "$COOLDOWN" ]; then
+  [ "$(cat "$STATE_DIR/reported" 2>/dev/null)" = "$last" ] && exit 0
+  message="fseventsd (PID $pid) holds $before bytes, above the limit of $LIMIT, $(((now - last) / 60)) minutes after its last restart; not restarted again"
+  log "$message"
+  printf '%s\n' "$last" > "$STATE_DIR/reported"
+  tell_fleet "$message"
+  exit 0
+fi
+
+# Written before the signal: without a record of it there is no restart.
+mkdir -p "$STATE_DIR" && printf '%s\n' "$now" > "$STATE_DIR/last-restart" ||
+  { log "$STATE_DIR is not writable; nothing done"; exit 1; }
+[ "$(service_pid)" = "$pid" ] || { log "fseventsd changed during the check; nothing done"; exit 1; }
+kill -TERM "$pid"
+
+for ((i = 0; i < WAIT; i++)); do
+  new="$(service_pid)" && [ "$new" != "$pid" ] && after="$(memory_of "$new")" && {
+    log "restarted fseventsd: PID $pid with $before bytes, now PID $new with $after bytes"
+    exit 0
+  }
+  sleep 1
+done
+message="fseventsd (PID $pid, $before bytes) was told to end, but no new one was seen within $WAIT seconds"
+log "$message"
+tell_fleet "$message"
+exit 1
