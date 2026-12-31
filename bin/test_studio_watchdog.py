@@ -10,6 +10,7 @@ import unittest
 SCRIPT = Path(__file__).with_name("studio-watchdog")
 FILES = SCRIPT.parent.parent / "studio" / "watchdog"
 LABEL = "com.nielsmadan.watchdog"
+FLEET_PROGRAM = "usr/local/libexec/slimemold/slimemold-fleet"
 
 SUDO = """#!/bin/bash
 echo "$*" >> "$STUB_LOG"
@@ -69,6 +70,7 @@ cat > target/release/watchdog <<'EOF'
 echo '{"deploy_version": "0.5.0+abc"}'
 EOF
 chmod 755 target/release/watchdog
+echo fleet > target/release/slimemold-fleet
 """
 
 
@@ -147,6 +149,7 @@ class StudioWatchdogTests(unittest.TestCase):
         self.assertEqual(
             self.installed(),
             {
+                FLEET_PROGRAM,
                 "usr/local/libexec/watchdog/watchdog",
                 "usr/local/libexec/watchdog/alert",
                 "etc/watchdog/config.toml",
@@ -154,6 +157,7 @@ class StudioWatchdogTests(unittest.TestCase):
                 f"Library/LaunchDaemons/{LABEL}.plist",
             },
         )
+        self.assertEqual((self.root / FLEET_PROGRAM).read_text(), "fleet\n")
         for path in self.installed():
             self.assertIn(path, result.stdout)
         self.assertIn(self.reviewed, result.stdout)
@@ -166,6 +170,7 @@ class StudioWatchdogTests(unittest.TestCase):
         self.run_watchdog("install")
         log = self.log.read_text()
         for mode, target in (
+            ("755", FLEET_PROGRAM),
             ("755", "usr/local/libexec/watchdog/watchdog"),
             ("755", "usr/local/libexec/watchdog/alert"),
             ("644", "etc/watchdog/config.toml"),
@@ -173,6 +178,7 @@ class StudioWatchdogTests(unittest.TestCase):
             ("644", f"Library/LaunchDaemons/{LABEL}.plist"),
         ):
             self.assertRegex(log, rf"install -o root -g wheel -m {mode} \S+ {self.root}/{target}\n")
+        self.assertRegex(log, r"install -d -o root -g wheel -m 755 \S+/usr/local/libexec/slimemold\n")
         self.assertRegex(log, r"install -d -o _watchdog -g wheel -m 755 \S+/var/db/watchdog \S+/var/log/watchdog\n")
 
     def test_the_user_gets_an_id_no_user_or_group_has(self):
@@ -245,7 +251,7 @@ class StudioWatchdogTests(unittest.TestCase):
         self.assertEqual(self.run_watchdog("install").returncode, 0)
         self.run_watchdog("install", STUB_POLL_STATUS="1")
         self.assertEqual(self.run_watchdog("remove").returncode, 0)
-        self.assertEqual(self.installed(), set())
+        self.assertEqual(self.installed(), {FLEET_PROGRAM})
 
     def test_other_users_run_from_a_folder_they_can_read(self):
         self.run_watchdog("install")
@@ -280,13 +286,14 @@ class StudioWatchdogTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("run system-install first", result.stderr)
 
-    def test_remove_takes_everything_out_and_can_be_repeated(self):
+    def test_remove_leaves_only_the_fleet_command_and_can_be_repeated(self):
         self.run_watchdog("install")
         (self.root / "var/db/watchdog/state.json").write_text("{}")
         for _ in range(2):
             result = self.run_watchdog("remove")
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(self.installed(), set())
+            self.assertEqual(self.installed(), {FLEET_PROGRAM})
+            self.assertIn(f"left {self.root}/{FLEET_PROGRAM}", result.stdout)
             left = [name for name in ("loaded", "user", "group") if (self.dir / name).exists()]
             self.assertEqual(left, [])
         self.assertFalse((self.root / "var/db/watchdog").exists())

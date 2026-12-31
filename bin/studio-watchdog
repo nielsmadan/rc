@@ -12,6 +12,7 @@ SHARED_USER="${STUDIO_SHARED_USER:-nielsmadan}"
 SERVICE_USER=_watchdog
 LABEL=com.nielsmadan.watchdog
 LIBEXEC="$ROOT/usr/local/libexec/watchdog"
+FLEET_PROGRAM="$ROOT/usr/local/libexec/slimemold/slimemold-fleet"
 CONFIG_DIR="$ROOT/etc/watchdog"
 STATE_DIR="$ROOT/var/db/watchdog"
 LOG_DIR="$ROOT/var/log/watchdog"
@@ -28,7 +29,8 @@ Run it as the admin account, without sudo; it asks for the password itself.
 install  builds the watchdog from the reviewed source that studio/watchdog/source names,
          installs it with its config, its user and its sudo rules, starts it, and sends
          one test message to the alerts room. Run it again to update or repair.
-remove   stops it and removes everything install created.
+         It also installs slimemold-fleet, which system-install links as studio-fleet.
+remove   stops it and removes everything install created, except slimemold-fleet.
 EOF
   exit 2
 }
@@ -123,6 +125,8 @@ install_watchdog() {
   build "$dir"
   /usr/sbin/visudo -cqf "$RC_DIR/studio/watchdog/sudoers" || die "the sudo rules do not validate"
 
+  as_root install -d -o root -g wheel -m 755 "$(dirname "$FLEET_PROGRAM")"
+  as_root install -o root -g wheel -m 755 "$dir/watchdog/target/release/slimemold-fleet" "$FLEET_PROGRAM"
   create_user
   stop_service
   as_root install -d -o root -g wheel -m 755 "$LIBEXEC" "$CONFIG_DIR"
@@ -138,7 +142,7 @@ install_watchdog() {
   [ "$polled" = yes ] || die "it is running, but its first poll as $SERVICE_USER failed (above); repair that and run install again"
 
   echo "installed:"
-  printf '  %s\n' "$LIBEXEC/watchdog" "$LIBEXEC/alert" "$CONFIG_DIR/config.toml" "$SUDOERS" \
+  printf '  %s\n' "$FLEET_PROGRAM" "$LIBEXEC/watchdog" "$LIBEXEC/alert" "$CONFIG_DIR/config.toml" "$SUDOERS" \
     "$PLIST" "$STATE_DIR (state)" "$LOG_DIR (log)" "the hidden user $SERVICE_USER"
   "$LIBEXEC/watchdog" --config "$CONFIG_DIR/config.toml" status
   if echo '{"message": "Test: the watchdog is installed and can reach this room. Nothing to do."}' |
@@ -162,6 +166,7 @@ remove_watchdog() {
     as_root dseditgroup -q -o delete "$SERVICE_USER"
   fi
   echo "removed the watchdog, its config, state and log, its sudo rules and the user $SERVICE_USER"
+  [ ! -e "$FLEET_PROGRAM" ] || echo "left $FLEET_PROGRAM, which stops and starts the fleet"
 }
 
 # sudo -u keeps the folder, and the service users cannot read admin's.

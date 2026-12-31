@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -38,6 +39,7 @@ class SystemInstallTests(unittest.TestCase):
         self.log = root / "log"
         self.mise = root / "mise"
         self.upgrade_state = root / "upgrade"
+        self.fleet_program = root / "slimemold-fleet"
         stubs = root / "stubs"
         stubs.mkdir()
         (stubs / "sudo").write_text(SUDO)
@@ -50,6 +52,7 @@ class SystemInstallTests(unittest.TestCase):
             "RC_PROFILE_FILE": str(self.profile),
             "MISE_SYSTEM_DATA_DIR": str(self.mise),
             "STUDIO_UPGRADE_STATE": str(self.upgrade_state),
+            "STUDIO_FLEET_PROGRAM": str(self.fleet_program),
             "STUB_LOG": str(self.log),
             "HOMEBREW_NO_AUTO_UPDATE": "1",
         }
@@ -224,17 +227,43 @@ class SystemInstallTests(unittest.TestCase):
             result.stdout,
         )
 
-    def test_check_installs_the_fleet_command_and_its_boot_daemon(self):
+    def test_check_links_the_fleet_command_after_checking_it_and_loads_its_boot_daemon(self):
+        self.fleet_program.write_text("")
+        self.fleet_program.chmod(0o755)
         result, _ = self.run_script("--check", "--profile", "studio")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(
-            f"+ sudo install -o root -g wheel -m 755 {self.opt}/rc/bin/studio-fleet /usr/local/bin/studio-fleet",
-            result.stdout,
+        steps = [
+            f"+ sudo {self.fleet_program} check\n",
+            f"+ sudo ln -sfn {self.fleet_program} /usr/local/bin/slimemold-fleet\n",
+            f"+ sudo ln -sfn {self.fleet_program} /usr/local/bin/studio-fleet\n",
+            "+ sudo launchctl bootstrap system /Library/LaunchDaemons/com.nielsmadan.studio-fleet-boot.plist\n",
+        ]
+        self.assertEqual([step for step in steps if step not in result.stdout], [])
+        self.assertEqual(steps, sorted(steps, key=result.stdout.index))
+
+    def test_check_keeps_the_fleet_command_while_its_program_is_missing(self):
+        result, _ = self.run_script("--check", "--profile", "studio")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"skip studio-fleet ({self.fleet_program} is missing)", result.stdout)
+        self.assertIn(f"run {self.opt}/rc/bin/studio-watchdog install, then this again", result.stdout)
+        self.assertNotIn("/usr/local/bin/studio-fleet\n", result.stdout)
+        self.assertNotIn("com.nielsmadan.studio-fleet-boot", result.stdout)
+
+    def test_a_fleet_program_that_fails_its_check_is_not_linked(self):
+        self.fleet_program.write_text("")
+        self.fleet_program.chmod(0o755)
+        names = ("run", "sudo_link", "sudo_install", "load_daemon", "install_fleet_daemon")
+        functions = "".join(
+            re.search(rf"^{name}\(\) {{\n.*?^}}\n", SCRIPT.read_text(), re.M | re.S)[0] for name in names)
+        settings = "".join(re.findall(r"^FLEET_\w+=.*\n", SCRIPT.read_text(), re.M))
+        result = subprocess.run(
+            ["/bin/bash", "-uc", f"CHECK=0 FAILURES=() DEPLOYED_RC={self.opt}/rc\n{settings}{functions}"
+             "install_fleet_daemon\necho \"${FAILURES[@]}\""],
+            env=self.env, capture_output=True, text=True, timeout=60,
         )
-        self.assertIn(
-            "+ sudo launchctl bootstrap system /Library/LaunchDaemons/com.nielsmadan.studio-fleet-boot.plist",
-            result.stdout,
-        )
+        check = f"sudo {self.fleet_program} check"
+        self.assertEqual(self.log.read_text().splitlines(), [check], result.stderr)
+        self.assertEqual(result.stdout.splitlines()[-1], check)
 
     def test_check_installs_the_resource_cleanup_grant(self):
         result, _ = self.run_script("--check", "--profile", "studio")
