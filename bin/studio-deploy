@@ -157,6 +157,7 @@ refresh_adapters() {
 pi PI_CODING_AGENT_DIR=$HOME/.pi/agent
 opencode OPENCODE_CONFIG_DIR=$HOME/.config/opencode
 pi PI_CODING_AGENT_DIR=$HOME/fleet/harness/pi/agent
+opencode OPENCODE_CONFIG_DIR=$HOME/fleet/harness/opencode/.config/opencode
 EOF
   return "$failed"
 }

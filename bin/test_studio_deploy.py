@@ -185,9 +185,10 @@ class StudioDeployTests(unittest.TestCase):
         home = self.env["HOME"]
         return [f"hooks install --agent pi in {home}/.pi/agent",
                 f"hooks install --agent opencode in {home}/.config/opencode",
-                f"hooks install --agent pi in {home}/fleet/harness/pi/agent"]
+                f"hooks install --agent pi in {home}/fleet/harness/pi/agent",
+                f"hooks install --agent opencode in {home}/fleet/harness/opencode/.config/opencode"]
 
-    def test_hooklinesinker_refreshes_the_three_adapters_from_inside_an_agent_session(self):
+    def test_hooklinesinker_refreshes_every_adapter_from_inside_an_agent_session(self):
         self.env["PI_CODING_AGENT_DIR"] = self.env["OPENCODE_CONFIG_DIR"] = "/somewhere/else"
         for args in (("hooklinesinker", "1.4.1"), ("--rollback", "hooklinesinker")):
             with self.subTest(args=args):
