@@ -37,6 +37,7 @@ railway = "latest"
 "github:nolabs-ai/nono" = "latest"
 "github:agavra/tuicr" = "latest"
 "github:pranshuparmar/witr" = "latest"
+"github:microsoft/tui-test" = "0.1.1"  # the version Dryheave is tested with; it refuses 0.2 and later, and its runs compare only on the same version
 "github:github/gh-actions-lock" = { version = "latest", bin = "gh-actions-lock" }  # its release files carry only the platform as name
 "npm:cf" = "1.2.0" # mise latest resolves 0.15.0; use latest after it includes the 1.0 release
 
