@@ -63,6 +63,7 @@ AGENT_FILES=(
   "com.nielsmadan.antigravity-usage launchd/com.nielsmadan.antigravity-usage.plist bin/fleet-service"
   "com.nielsmadan.codex-usage launchd/com.nielsmadan.codex-usage.plist bin/fleet-service bin/usage-account-refresh"
   "com.nielsmadan.opencode-go-usage launchd/com.nielsmadan.opencode-go-usage.plist bin/fleet-service bin/usage-account-refresh"
+  "com.nielsmadan.vercel-token-pass-usage launchd/com.nielsmadan.vercel-token-pass-usage.plist bin/fleet-service bin/usage-account-refresh"
 )
 
 # Tool versions that this user's running processes still use, as --keep pins.
