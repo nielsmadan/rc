@@ -480,6 +480,11 @@ if [ "$MACHINE_PROFILE" = studio ]; then
   link opencode-go-usage-agent launchd/com.nielsmadan.opencode-go-usage.plist "$OPENCODE_GO_USAGE_PLIST"
   is_skipped opencode-go-usage-agent ||
     load_background_agent com.nielsmadan.opencode-go-usage "$OPENCODE_GO_USAGE_PLIST"
+  # The same for Vercel Token Pass.
+  VERCEL_TOKEN_PASS_USAGE_PLIST="$HOME/Library/LaunchAgents/com.nielsmadan.vercel-token-pass-usage.plist"
+  link vercel-token-pass-usage-agent launchd/com.nielsmadan.vercel-token-pass-usage.plist "$VERCEL_TOKEN_PASS_USAGE_PLIST"
+  is_skipped vercel-token-pass-usage-agent ||
+    load_background_agent com.nielsmadan.vercel-token-pass-usage "$VERCEL_TOKEN_PASS_USAGE_PLIST"
 fi
 # The MacBook's end of callboard's federation with the Studio, on a machine whose callboard
 # config names the Studio as a peer: the reverse tunnel the Studio delivers through, and the
