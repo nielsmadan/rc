@@ -43,6 +43,25 @@ cd "$RC_DEPLOY_ROOT/rc" && echo "# changed" >> bin/colima-watchdog &&
 """
 
 
+# Switches slimemold's links as studio-tool does: to $STUDIO_TEST_NEXT, or back.
+SWITCHING_CHECKOUT = """#!/bin/sh
+echo "studio-checkout $*" >> "$STUDIO_TEST_LOG"
+cd "$RC_DEPLOY_ROOT/tools/slimemold" || exit 1
+was=$(readlink current)
+next=$STUDIO_TEST_NEXT
+[ "$1" = --restore ] && exit 0
+if [ "$1" = --rollback ]; then
+  [ -z "$STUDIO_TEST_LOCKED" ] || exit 1
+  next=$(readlink previous)
+fi
+[ "$was" = "$next" ] && exit 0
+rm -f current previous
+ln -s "$next" current
+[ -z "$was" ] || ln -s "$was" previous
+[ "$1" = --rollback ] || exit "${STUDIO_TEST_SWITCH_STATUS:-0}"
+"""
+
+
 class StudioDeployTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -211,9 +230,10 @@ echo "pi -e {self.opt}/tools/slimemold/main-ba9876543210/lib/python3.14/site-pac
 echo "{self.opt}/tools/claude/2.1.0/bin/claude"
 """)
         ps.chmod(0o755)
-        result, calls = self.run_script("slimemold", "abc1234")
+        result, calls, _ = self.run_slimemold(
+            {"0.1.0": "echo slimemold 0.1.0"}, "0.1.0", "slimemold", "abc1234", deploys="0.1.0")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(calls[1], "studio-checkout slimemold abc1234 --keep=main-0123456789ab --keep=main-ba9876543210")
+        self.assertEqual(calls, ["studio-checkout slimemold abc1234 --keep=main-0123456789ab --keep=main-ba9876543210"])
 
     def test_a_harness_deploy_renders_nothing(self):
         result, calls = self.run_script("claude", "2.1.319")
@@ -324,6 +344,109 @@ echo "{self.opt}/tools/claude/2.1.0/bin/claude"
             "sudo -n /usr/local/libexec/studio-load-agent reload com.nielsmadan.lightbooth",
             "sudo -n /usr/local/libexec/studio-load-agent load com.nielsmadan.lightbooth",
         ])
+
+    def run_slimemold(self, versions, live, *args, deploys=None):
+        """Runs a command with these installed versions (name: script body); returns the result, the calls and what is live."""
+        tool = self.opt / "tools/slimemold"
+        for name, body in versions.items():
+            command = tool / name / "bin/slimemold"
+            command.parent.mkdir(parents=True)
+            command.write_text(f"#!/bin/sh\n{body}\n")
+            command.chmod(0o755)
+        if live:
+            (tool / "current").symlink_to(live)
+        (self.opt / "bin").mkdir()
+        (self.opt / "bin/slimemold").symlink_to("../tools/slimemold/current/bin/slimemold")
+        (self.opt / "rc/bin/studio-checkout").write_text(SWITCHING_CHECKOUT)
+        self.env.update(STUDIO_TEST_NEXT=deploys or "", RC_START_LIMIT="1")
+        result, calls = self.run_script(*args)
+        checkouts = [call for call in calls if call.startswith("studio-checkout")]
+        self.assertEqual([call for call in calls if call.startswith("sudo")],
+                         [f"sudo -n -u deploy {self.opt}/rc/bin/{call}" for call in checkouts])
+        return result, checkouts, os.readlink(tool / "current")
+
+    def test_a_slimemold_that_starts_stays_live(self):
+        result, calls, live = self.run_slimemold(
+            {"0.1.0": "echo slimemold 0.1.0", "main-0123456789ab": 'echo "slimemold 0.2.0+0123456789ab"'},
+            "0.1.0", "slimemold", deploys="main-0123456789ab")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual((calls, live), (["studio-checkout slimemold"], "main-0123456789ab"))
+
+    def test_goes_back_from_a_slimemold_that_is_broken_or_another_version(self):
+        for name, body, fault in (
+            ("0.2.0", "echo no module >&2; exit 1", "slimemold 0.2.0 does not start (exit 1): no module"),
+            ("0.2.0", "sleep 20 & wait", "slimemold 0.2.0 does not start (exit 124)"),
+            ("0.2.0", "echo slimemold 0.2.1", "slimemold 0.2.0 reports 'slimemold 0.2.1'"),
+            ("main-0123456789ab", "echo slimemold 0.2.0", "slimemold main-0123456789ab reports 'slimemold 0.2.0'"),
+        ):
+            with self.subTest(fault):
+                self.setUp()
+                result, calls, live = self.run_slimemold(
+                    {"0.1.0": "echo slimemold 0.1.0", name: body}, "0.1.0", "slimemold", name, deploys=name)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(f"studio-deploy: {fault}", result.stderr)
+                self.assertEqual((calls, live),
+                                 ([f"studio-checkout slimemold {name}", "studio-checkout --rollback slimemold"], "0.1.0"))
+
+    def test_a_slimemold_that_warns_on_stderr_stays_live(self):
+        self.env["LANG"] = "xx_XX.UTF-8"
+        result, _, live = self.run_slimemold(
+            {"0.1.0": "echo slimemold 0.1.0", "0.2.0": "echo careful >&2; echo slimemold 0.2.0"},
+            "0.1.0", "slimemold", "0.2.0", deploys="0.2.0")
+        self.assertEqual((result.returncode, live), (0, "0.2.0"), result.stderr)
+
+    def test_a_broken_slimemold_is_undone_when_the_checkout_fails_after_switching(self):
+        for case, body, live, code in (("broken", "exit 1", "0.1.0", 1), ("good", "echo slimemold 0.2.0", "0.2.0", 7)):
+            with self.subTest(case):
+                self.setUp()
+                self.env["STUDIO_TEST_SWITCH_STATUS"] = "7"
+                result, _, now = self.run_slimemold(
+                    {"0.1.0": "echo slimemold 0.1.0", "0.2.0": body}, "0.1.0", "slimemold", "0.2.0", deploys="0.2.0")
+                self.assertEqual((result.returncode, now), (code, live), result.stderr)
+
+    def test_a_deploy_that_came_in_between_is_not_undone(self):
+        switch = "ln -sfn 0.3.0 ../../current; ln -sfn 0.2.0 ../../previous"
+        result, calls, live = self.run_slimemold(
+            {"0.1.0": "echo slimemold 0.1.0", "0.2.0": f'cd "$(dirname "$0")"; {switch}; exit 1',
+             "0.3.0": "echo slimemold 0.3.0"}, "0.1.0", "slimemold", "0.2.0", deploys="0.2.0")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not going back to 0.1.0: slimemold's links are not as this deploy left them; 0.3.0 is live", result.stderr)
+        self.assertEqual((calls, live), (["studio-checkout slimemold 0.2.0"], "0.3.0"))
+
+    def test_says_when_going_back_failed_or_the_older_slimemold_is_broken_too(self):
+        for locked, live, message in (("1", "0.2.0", "going back to 0.1.0 failed"),
+                                      ("", "0.1.0", "slimemold 0.1.0 does not start (exit 3)")):
+            with self.subTest(message):
+                self.setUp()
+                self.env["STUDIO_TEST_LOCKED"] = locked
+                result, _, now = self.run_slimemold(
+                    {"0.1.0": "exit 3", "0.2.0": "exit 1"}, "0.1.0", "slimemold", "0.2.0", deploys="0.2.0")
+                self.assertEqual((result.returncode, now), (1, live))
+                self.assertIn(message, result.stderr)
+
+    def test_a_restore_does_not_start_slimemold(self):
+        result, calls, _ = self.run_slimemold({"0.1.0": "exit 1"}, "0.1.0", "--restore", "slimemold", "0.2.0")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(calls, ["studio-checkout --restore slimemold 0.2.0"])
+
+    def test_a_broken_slimemold_stays_when_there_is_nothing_to_go_back_from(self):
+        for case, live, args in (("first install", None, ("slimemold", "0.2.0")),
+                                 ("already live", "0.2.0", ("slimemold", "0.2.0"))):
+            with self.subTest(case):
+                self.setUp()
+                result, calls, now = self.run_slimemold({"0.2.0": "exit 1"}, live, *args, deploys="0.2.0")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("it stays live", result.stderr)
+                self.assertEqual((calls, now), (["studio-checkout slimemold 0.2.0"], "0.2.0"))
+
+    def test_a_rollback_to_a_broken_slimemold_is_reported_and_not_undone(self):
+        (self.opt / "tools/slimemold").mkdir(parents=True)
+        (self.opt / "tools/slimemold/previous").symlink_to("0.1.0")
+        result, calls, live = self.run_slimemold(
+            {"0.1.0": "exit 1", "0.2.0": "echo slimemold 0.2.0"}, "0.2.0", "--rollback", "slimemold")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("slimemold 0.1.0 does not start", result.stderr)
+        self.assertEqual((calls, live), (["studio-checkout --rollback slimemold"], "0.1.0"))
 
     def test_status_only_asks_the_checkout(self):
         result, calls = self.run_script("--status")
