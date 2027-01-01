@@ -16,7 +16,10 @@ stagedoor, lightbooth, curtaincall, slimetrail or cadet, on the Mac Studio, run 
 at /opt/<repo>, or the install under /opt/tools/<tool>, happens as the deploy user (bin/studio-checkout,
 through sudo); then this re-renders, as you, what reads it:
   ac, loadout     /opt/ac/sync.sh --profile studio, then the fleet's sync
-  fleet           the fleet's sync; reloads its LaunchAgents whose plist changed
+  fleet           the clock's LaunchAgent, as below; then the fleet's sync; reloads
+                  the fleet's other LaunchAgents whose plist changed
+  slimemold       has it write its clock's LaunchAgent, links it, and reloads it
+                  when that differs from what launchd has loaded
   rc              /opt/rc/install.sh
   hooklinesinker  registers Juggler's consumer, whose sink is the MacBook's
                   Juggler through ssh's RemoteForward 7483, and declares
@@ -44,6 +47,7 @@ if [ -r "$ROOT/rc/zsh/studio.zshenv" ]; then
 fi
 
 LOAD_AGENT_HELPER=/usr/local/libexec/studio-load-agent
+CLOCK_LABEL=com.nielsmadan.slimemold-tick
 JUGGLER_SINK=http://127.0.0.1:7483/hook
 # Each loaded agent whose plist or program the deploy changed (label, then its files).
 # install.sh loads the ones not loaded yet.
@@ -113,6 +117,7 @@ reload_changed_fleet_agents() {
   [ -n "$prev" ] || return 0
   for plist in "$ROOT"/fleet/launch/launchd/*.plist; do
     [ -f "$plist" ] || continue
+    [ "${plist##*/}" != "$CLOCK_LABEL.plist" ] || continue
     git -c safe.directory="$ROOT/fleet" -C "$ROOT/fleet" diff --quiet "$prev" HEAD -- "launch/launchd/${plist##*/}" && continue
     label="$(basename "$plist" .plist)"
     reload_agent "$label" && continue
@@ -120,6 +125,65 @@ reload_changed_fleet_agents() {
     failed=1
   done
   return "$failed"
+}
+
+# What an entry asks of launchd, and what launchd has loaded, as the same sorted lines.
+# launchd allows at most 60 seconds for the exit, calls a Standard process a daemon and adds
+# two variables of its own. It does not show the session type, and the helper loads only into
+# the desktop session.
+clock_wanted() {
+  plutil -convert json -o - "$1" | jq -r '
+    if .LimitLoadToSessionType != "Aqua" then error("session_type is not Aqua") else empty end,
+    (.ProgramArguments | to_entries[] | "argument \(.key) \(.value)"),
+    (.EnvironmentVariables | to_entries[] | "\(.key) => \(.value)"),
+    "stdout path = \(.StandardOutPath)", "stderr path = \(.StandardErrorPath)",
+    "exit timeout = \([.ExitTimeOut, 60] | min)", "minimum runtime = \(.ThrottleInterval)",
+    "spawn type = \(.ProcessType | if . == "Standard" then "daemon" else ascii_downcase end)",
+    (if .KeepAlive then "keepalive" else empty end), (if .RunAtLoad then "runatload" else empty end)' | sort
+}
+
+clock_loaded() {
+  launchctl print "gui/$(id -u)/$CLOCK_LABEL" 2>/dev/null | awk '
+    /^\t[a-z ]+ = [{]$/ { block = $0; gsub(/^\t| = [{]$/, "", block); next }
+    /^\t[}]$/ { block = ""; next }
+    block == "arguments" { sub(/^\t\t/, ""); print "argument " n++ " " $0 }
+    block == "environment" && $1 != "OSLogRateLimit" && $1 != "XPC_SERVICE_NAME" { sub(/^\t\t/, ""); print }
+    block == "" && /^\t(stdout path|stderr path|exit timeout|minimum runtime) = / { sub(/^\t/, ""); print }
+    block == "" && /^\tspawn type = / { print "spawn type = " $4 }
+    block == "" && /^\tproperties = / { for (i = 3; i <= NF; i++) if ($i ~ /^(keepalive|runatload)$/) print $i }' | sort
+}
+
+link_clock() {
+  local link="$HOME/Library/LaunchAgents/$CLOCK_LABEL.plist"
+  [ "$(readlink "$link" 2>/dev/null)" != "$1" ] || return 0
+  mkdir -p "${link%/*}" && ln -sfn "$1" "$link" && echo "link $link -> $1"
+}
+
+# The link moves first when the entry it points to is about to go. The checksum of the last entry
+# that was loaded tells of changes that launchd does not show, such as a longer exit timeout.
+settle_clock() {
+  local own="$ROOT/fleet/launch/launchd/$CLOCK_LABEL.plist" entry wanted sum
+  local last="$HOME/.local/state/studio-deploy/clock-entry"
+  [ -f "$own" ] || [ -f "$ROOT/fleet/launch/clock-service.toml" ] || return 0
+  entry="$ROOT/slimemold/launchd/$CLOCK_LABEL.plist"
+  if [ -f "$own" ]; then
+    entry="$own"
+    link_clock "$entry" || return 1
+  fi
+  (cd / && sudo -n -u deploy "$ROOT/rc/bin/studio-checkout" --clock-entry) || return 1
+  link_clock "$entry" || return 1
+  wanted="$(clock_wanted "$entry")" && [ -n "$wanted" ] ||
+    { echo "studio-deploy: could not read $entry" >&2; return 1; }
+  sum="$(shasum "$entry")" && mkdir -p "${last%/*}" || return 1
+  if [ "$wanted" = "$(clock_loaded)" ] && [ "$(cat "$last" 2>/dev/null || echo "$sum")" = "$sum" ]; then
+    echo "$sum" > "$last"
+    return
+  fi
+  # Booting out can finish after the bootstrap is refused; the agent is then unloaded.
+  sudo -n "$LOAD_AGENT_HELPER" reload "$CLOCK_LABEL" ||
+    { [ -z "$(clock_loaded)" ] && sudo -n "$LOAD_AGENT_HELPER" load "$CLOCK_LABEL"; } ||
+    { echo "studio-deploy: could not reload $CLOCK_LABEL" >&2; return 1; }
+  echo "$sum" > "$last"
 }
 
 fleet_sync() {
@@ -170,12 +234,16 @@ rebuild() {
       fleet_sync || failed=1
       ;;
     fleet)
+      settle_clock || failed=1
       fleet_sync || failed=1
       reload_changed_fleet_agents "$2" || failed=1
       ;;
     rc)
       "$ROOT/rc/install.sh" || failed=1
       reload_changed_agents "$2" || failed=1
+      ;;
+    slimemold)
+      settle_clock || failed=1
       ;;
     hooklinesinker)
       register_juggler || failed=1

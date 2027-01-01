@@ -60,7 +60,7 @@ that as /opt/rc/bin/system-install.
 It creates the hidden deploy user, gives it /opt/rc, /opt/ac, /opt/fleet, /opt/tools, /opt/bin and
 /opt/slimemold, and lets the shared user run bin/studio-checkout as deploy, and a root-owned copy of
 bin/studio-load-agent as root, which loads LaunchAgents of rc, the fleet repo and
-slimemold (none generated yet) from ssh. On the first run it checks out the default branches of rc and ac; later deploys are the shared user's
+slimemold from ssh. On the first run it checks out the default branches of rc and ac; later deploys are the shared user's
 studio-deploy, which also re-renders their config.
 It links this admin's ~/.zshrc to /opt/rc/zsh/admin.zshrc unless a ~/.zshrc
 already exists. Then it links /opt/rc/mise/config.toml to /etc/mise/config.toml and the

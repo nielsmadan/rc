@@ -11,6 +11,7 @@ usage: studio-checkout <repo> [<ref>]
        studio-checkout --rollback <repo|tool>
        studio-checkout --restore <tool> <version>
        studio-checkout --status [<repo|tool>...]
+       studio-checkout --clock-entry
 
 The deploy user's half of bin/studio-deploy: puts a pinned checkout of <repo>
 (rc, ac or fleet) at /opt/<repo>, which is what the Mac Studio runs. It is the only
@@ -26,6 +27,9 @@ codex, pi, droid, opencode, devin, antigravity, stagedoor, lightbooth, curtainca
 cadet)
 is handed to bin/studio-tool, which installs that exact release under
 /opt/tools, or, for the tools studio-tool builds from source, a commit on its main.
+--clock-entry has the installed slimemold write its clock's LaunchAgent to
+/opt/slimemold/launchd. While the fleet checkout has one of its own, that one counts
+and the written one is removed.
 EOF
 }
 
@@ -33,6 +37,8 @@ ROOT="${RC_DEPLOY_ROOT:-/opt}"
 ORIGIN_BASE="${STUDIO_DEPLOY_ORIGIN_BASE:-https://github.com/nielsmadan}"
 FLEET_ORIGIN="${STUDIO_DEPLOY_FLEET_ORIGIN:-git@github.com:quantumcraftio/fleet.git}"
 FLEET_KEY="${STUDIO_DEPLOY_FLEET_KEY:-/etc/studio/fleet-deploy-key}"
+CLOCK_LABEL=com.nielsmadan.slimemold-tick
+CLOCK_HOME=/Users/nielsmadan
 KNOWN_HOSTS="$(cd "${BASH_SOURCE[0]%/*}/.." && pwd)/studio/github_known_hosts"
 # The caller's git config and HOME belong to the shared user, whom agents can edit.
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
@@ -140,6 +146,22 @@ status() {
   done
 }
 
+# Fixed paths only: the shared user may run this, but decides nothing about the entry.
+clock_entry() {
+  local dir="$ROOT/slimemold/launchd" settings="$ROOT/fleet/launch/clock-service.toml"
+  local entry="$dir/$CLOCK_LABEL.plist"
+  if [ -e "$ROOT/fleet/launch/launchd/$CLOCK_LABEL.plist" ]; then
+    rm -f "$entry"
+    return
+  fi
+  [ -f "$settings" ] || die "no clock settings at $settings"
+  [ -d "$dir" ] || die "$dir does not exist; admin creates it with bin/system-install"
+  "$ROOT/bin/slimemold" clock plist --config "$settings" --home "$CLOCK_HOME" \
+    --program "$ROOT/bin/slimemold" --label "$CLOCK_LABEL" --out "$entry" ||
+    die "slimemold could not write $entry; $([ -f "$entry" ] && echo "the one before is unchanged" ||
+      echo "there is none, so the clock does not start at the next login: run studio-deploy --rollback fleet")"
+}
+
 # Versions running sessions still use; studio-tool never prunes them.
 pins=()
 args=()
@@ -164,6 +186,10 @@ case "${1:-}" in
   --status)
     shift
     if [ $# -gt 0 ]; then status "$@"; else status rc ac fleet; "$TOOL" status; fi
+    ;;
+  --clock-entry)
+    [ $# -eq 1 ] || { usage >&2; exit 2; }
+    clock_entry
     ;;
   ""|-*) usage >&2; exit 2 ;;
   *)

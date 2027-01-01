@@ -16,6 +16,8 @@ class FleetAgentsTests(unittest.TestCase):
         root = Path(temp.name)
         self.agents = root / "fleet/launch/launchd"
         self.agents.mkdir(parents=True)
+        self.generated = root / "slimemold/launchd"
+        self.generated.mkdir(parents=True)
         self.link = root / "home/Library/LaunchAgents" / NAME
         self.env = {"PATH": "/usr/bin:/bin", "HOME": str(root / "home")}
 
@@ -24,6 +26,7 @@ class FleetAgentsTests(unittest.TestCase):
         functions = [re.search(rf"^{name}\(\) {{\n.*?^}}\n", text, re.M | re.S).group()
                      for name in ("pending", "link_fleet_agents")]
         script = "\n".join(["set -e", f"CHECK={check}; PENDING=0; FLEET_AGENTS_DIR={self.agents}",
+                            f"GENERATED_AGENTS_DIR={self.generated}",
                             'say() { :; }', 'load_agent() { echo "load $1 $2"; }', *functions,
                             "link_fleet_agents", 'echo "pending=$PENDING"'])
         result = subprocess.run(["/bin/bash", "-c", script], env=self.env,
@@ -45,6 +48,17 @@ class FleetAgentsTests(unittest.TestCase):
         self.link.symlink_to("/opt/rc/launchd/com.nielsmadan.gone.plist")
         self.run_install()
         self.assertEqual(self.link.readlink(), self.agents / NAME)
+
+    def test_links_a_generated_agent(self):
+        (self.generated / NAME).touch()
+        self.run_install()
+        self.assertEqual(self.link.readlink(), self.generated / NAME)
+
+    def test_the_fleets_own_agent_counts_before_a_generated_one(self):
+        (self.generated / NAME).touch()
+        (self.agents / NAME).touch()
+        self.assertEqual(self.run_install(), [
+            f"link {self.link} -> {self.agents / NAME}", f"load com.nielsmadan.clock {self.link}", "pending=1"])
 
     def test_check_leaves_the_link_alone(self):
         (self.agents / NAME).touch()
