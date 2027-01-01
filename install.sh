@@ -348,6 +348,7 @@ link show-device-hub  bin/show-device-hub ~/.local/bin/show-device-hub
 LAUNCHD_SESSION="$(launchctl managername 2>/dev/null || true)"
 LOAD_AGENT_HELPER=/usr/local/libexec/studio-load-agent
 FLEET_AGENTS_DIR=/opt/fleet/launch/launchd
+GENERATED_AGENTS_DIR=/opt/slimemold/launchd
 load_agent() {
   local label="$1" plist="$2"
   if launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1; then
@@ -366,11 +367,12 @@ load_agent() {
   fi
 }
 
-# Links and loads the agents that the fleet repo ships.
+# Links and loads the agents that the fleet repo ships, and those generated on this machine.
 link_fleet_agents() {
   local plist dest
-  for plist in "$FLEET_AGENTS_DIR"/*.plist; do
+  for plist in "$FLEET_AGENTS_DIR"/*.plist "$GENERATED_AGENTS_DIR"/*.plist; do
     [ -f "$plist" ] || continue
+    [ "${plist%/*}" = "$FLEET_AGENTS_DIR" ] || [ ! -f "$FLEET_AGENTS_DIR/${plist##*/}" ] || continue
     dest="$HOME/Library/LaunchAgents/${plist##*/}"
     if [ "$(readlink "$dest" 2>/dev/null)" = "$plist" ]; then
       say "skip $dest (already linked)"

@@ -64,6 +64,51 @@ class StudioCheckoutTests(unittest.TestCase):
         git("push", "--quiet", "origin", "main", cwd=work)
         return master, main
 
+    def make_clock(self, writer='echo "$*" > "${12}"'):
+        for folder in ("fleet/launch/launchd", "slimemold/launchd", "bin"):
+            (self.opt / folder).mkdir(parents=True)
+        (self.opt / "fleet/launch/clock-service.toml").touch()
+        program = self.opt / "bin/slimemold"
+        program.write_text(f"#!/bin/sh\n{writer}\n")
+        program.chmod(0o755)
+        return self.opt / "slimemold/launchd/com.nielsmadan.slimemold-tick.plist"
+
+    def test_the_clock_entry_is_written_from_fixed_paths(self):
+        entry = self.make_clock()
+        result = self.run_script("--clock-entry")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(entry.read_text().split(), [
+            "clock", "plist", "--config", f"{self.opt}/fleet/launch/clock-service.toml",
+            "--home", "/Users/nielsmadan", "--program", f"{self.opt}/bin/slimemold",
+            "--label", "com.nielsmadan.slimemold-tick", "--out", str(entry)])
+
+    def test_the_clock_entry_takes_nothing_from_the_caller(self):
+        entry = self.make_clock()
+        self.assertEqual(self.run_script("--clock-entry", "other").returncode, 2)
+        self.assertFalse(entry.exists())
+
+    def test_a_clock_entry_in_the_fleet_checkout_removes_the_written_one(self):
+        entry = self.make_clock()
+        entry.write_text("old\n")
+        (self.opt / "fleet/launch/launchd" / entry.name).touch()
+        result = self.run_script("--clock-entry")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(entry.exists())
+
+    def test_a_refused_clock_entry_fails_and_keeps_the_one_before(self):
+        entry = self.make_clock("exit 1")
+        entry.write_text("old\n")
+        result = self.run_script("--clock-entry")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"could not write {entry}", result.stderr)
+        self.assertEqual(entry.read_text(), "old\n")
+
+    def test_a_refused_first_clock_entry_names_the_way_back(self):
+        self.make_clock("exit 1")
+        result = self.run_script("--clock-entry")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("run studio-deploy --rollback fleet", result.stderr)
+
     def run_script(self, *args):
         return subprocess.run(
             ["/bin/bash", str(self.script), *args],
