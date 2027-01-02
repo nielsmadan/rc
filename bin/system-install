@@ -36,6 +36,7 @@ FLEET_COMMANDS=(/usr/local/bin/slimemold-fleet /usr/local/bin/studio-fleet)
 FLEET_LABEL=com.nielsmadan.studio-fleet-boot
 FLEET_PLIST="/Library/LaunchDaemons/$FLEET_LABEL.plist"
 RESOURCE_CLEANUP_GRANT=/etc/slimemold/resource-cleanup.toml
+RESTART_GRANT=/etc/slimemold/restart.toml
 FEDERATION_WRAPPERS=/usr/local/libexec/callboard-federation
 # Admin's CARGO_HOME holds the rustup proxies every user runs (see mise/studio.toml).
 # mise never needs sudo, since admin owns SYSTEM_MISE_DIR.
@@ -81,7 +82,9 @@ admin's command to stop and start the agent fleet, and installs the LaunchDaemon
 that removes a pause set until boot.
 Last it installs studio/slimemold-resource-cleanup.toml as
 /etc/slimemold/resource-cleanup.toml, which names the one agent that may end
-orphaned processes.
+orphaned processes, and studio/slimemold-restart.toml as
+/etc/slimemold/restart.toml, which names the agents that may restart or start
+one other agent with `slimemold restart`, by force if its session does not exit.
 EOF
 }
 
@@ -303,6 +306,10 @@ install_resource_cleanup_grant() {
   sudo_install "$DEPLOYED_RC/studio/slimemold-resource-cleanup.toml" "$RESOURCE_CLEANUP_GRANT" 644
 }
 
+install_restart_grant() {
+  sudo_install "$DEPLOYED_RC/studio/slimemold-restart.toml" "$RESTART_GRANT" 644
+}
+
 load_daemon() {
   local label="$1" plist="$2" changed="$3"
   if [ "$CHECK" = 0 ] && sudo launchctl print "system/$label" >/dev/null 2>&1; then
@@ -419,6 +426,7 @@ install_pf_daemon
 install_fseventsd_daemon
 install_fleet_daemon
 install_resource_cleanup_grant
+install_restart_grant
 
 if [ "${#FAILURES[@]}" -gt 0 ]; then
   printf '\nFailed steps:\n' >&2
