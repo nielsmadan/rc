@@ -535,6 +535,14 @@ class StudioToolTests(unittest.TestCase):
         run = subprocess.run([str(self.opt / "bin/curtains")], capture_output=True, text=True)
         self.assertEqual(run.stdout, "curtains 2.4.0\n")
 
+    def test_installs_splashdown_and_links_splash(self):
+        self.publish_wheel("nielsmadan/splashdown", "splashdown", "0.20.0", "splash")
+        result = self.run_tool("install", "splashdown", "0.20.0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.current("splashdown"), "0.20.0")
+        run = subprocess.run([str(self.opt / "bin/splash")], capture_output=True, text=True)
+        self.assertEqual(run.stdout, "splash 0.20.0\n")
+
     def test_installs_lightbooth_from_its_tarball(self):
         self.publish_lightbooth("0.1.0")
         result = self.run_tool("install", "lightbooth", "0.1.0")
@@ -887,7 +895,7 @@ class StudioToolTests(unittest.TestCase):
         self.assertEqual(self.run_tool("status").stdout.splitlines(), [
             f"{tool}: not deployed"
             for tool in ("loadout", "pratfall", "bellhop", "callboard", "slimemold", "ringleader", "hooklinesinker", "claude", "codex", "pi", "droid", "opencode", "devin", "antigravity",
-                         "stagedoor", "lightbooth", "curtaincall", "slimetrail", "cadet")])
+                         "stagedoor", "lightbooth", "curtaincall", "slimetrail", "cadet", "splashdown")])
 
 
 if __name__ == "__main__":

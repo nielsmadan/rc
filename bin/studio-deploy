@@ -12,7 +12,7 @@ usage: studio-deploy <repo> [<ref>]
 
 Deploys rc, ac or fleet, or an exact release of loadout, pratfall, bellhop, callboard,
 slimemold, ringleader, hooklinesinker, claude, codex, pi, droid, opencode, devin, antigravity,
-stagedoor, lightbooth, curtaincall, slimetrail or cadet, on the Mac Studio, run as the shared user. The checkout
+stagedoor, lightbooth, curtaincall, slimetrail, cadet or splashdown, on the Mac Studio, run as the shared user. The checkout
 at /opt/<repo>, or the install under /opt/tools/<tool>, happens as the deploy user (bin/studio-checkout,
 through sudo); then this re-renders, as you, what reads it:
   ac, loadout     /opt/ac/sync.sh --profile studio, then the fleet's sync
@@ -30,7 +30,7 @@ The fleet's sync is /opt/fleet/bin/fleet-sync.
 <ref> defaults to the tip of the repo's default branch (rc: master; ac, fleet: main),
 and only a commit on that branch is accepted.
 loadout, pratfall, bellhop, callboard, slimemold, ringleader, stagedoor,
-curtaincall, lightbooth, hooklinesinker, slimetrail and cadet also deploy from a
+curtaincall, splashdown, lightbooth, hooklinesinker, slimetrail and cadet also deploy from a
 commit on their main (default: the tip), built from source, so a merged change
 needs no release.
 --rollback goes back to the commit or version the last deploy replaced, and
