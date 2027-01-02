@@ -266,7 +266,7 @@ exec sh -c "$command"
             *(f"{tool}: not deployed"
               for tool in ("loadout", "pratfall", "bellhop", "callboard", "slimemold", "ringleader",
                            "hooklinesinker", "claude", "codex", "pi", "droid", "opencode", "devin", "antigravity",
-                       "stagedoor", "lightbooth", "curtaincall", "slimetrail", "cadet")),
+                       "stagedoor", "lightbooth", "curtaincall", "slimetrail", "cadet", "splashdown")),
         ])
 
     def test_removes_untracked_files_on_deploy(self):
